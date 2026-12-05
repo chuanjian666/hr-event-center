@@ -8,7 +8,10 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @hrmc/web",
-    "typecheck": "npm run typecheck --workspaces",
+    "typecheck": "npm run typecheck --workspaces && npm run typecheck:examples",
+    "typecheck:examples": "tsc -p examples/onboarding-e2e/tsconfig.json --noEmit",
+    "example:onboarding": "tsx examples/onboarding-e2e/run.ts",
+    "example:onboarding:ui": "tsx examples/onboarding-e2e/run.ts --ui",
     "test": "npm run test -w @hrmc/shared && npm run test -w @hrmc/server",
     "build": "npm run build -w @hrmc/server && npm run build -w @hrmc/web",
     "dev:server": "npm run dev -w @hrmc/server",

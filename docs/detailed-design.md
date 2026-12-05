@@ -38,7 +38,7 @@ CREATE TABLE event_sources (
   name                          VARCHAR(128) NOT NULL,
   description                   TEXT NOT NULL DEFAULT '',
   source_kind                   VARCHAR(24) NOT NULL
-                                CHECK (source_kind IN ('SYSTEM', 'SAAS', 'AGENT')),
+                                CHECK (source_kind IN ('SERVICE', 'SAAS', 'AGENT')),
   plugin_type                   VARCHAR(64) NOT NULL,                 -- http_push / mcp / feishu_ws
   config_public                 JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 非敏感配置（如订阅事件列表）
   config_encrypted              TEXT,                                 -- AES-256-GCM 加密后的敏感配置（appSecret等）
@@ -109,13 +109,13 @@ CREATE TABLE event_consumers (
   name                          VARCHAR(128) NOT NULL,
   description                   TEXT NOT NULL DEFAULT '',
   consumer_type                 VARCHAR(24) NOT NULL
-                                CHECK (consumer_type IN ('AGENT', 'SYSTEM')),
+                                CHECK (consumer_type IN ('AGENT', 'SERVICE')),
   owner_name                    VARCHAR(64) NOT NULL DEFAULT '',
   owner_contact                 VARCHAR(128) NOT NULL DEFAULT '',     -- 飞书邮箱或 open_id
   signing_secret_encrypted      TEXT NOT NULL,                        -- 出站 Webhook HMAC-SHA256 签名密钥
-  mcp_api_key_hash              VARCHAR(128),                         -- 该 Agent 调用内置 MCP Server 的凭证哈希
-  mcp_api_key_prefix            VARCHAR(16),
-  mcp_scopes                    TEXT[] NOT NULL DEFAULT ARRAY['catalog:read'], -- catalog:read / event:publish / history:read / delivery:callback
+  mcp_api_key_hash              VARCHAR(128),                         -- 仅 AGENT 类型：调用内置 MCP Server 的凭证哈希
+  mcp_api_key_prefix            VARCHAR(16),                          -- 仅 AGENT 类型
+  mcp_scopes                    TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[], -- 仅 AGENT 类型：catalog:read / event:publish / history:read / delivery:callback
   rate_limit_per_min            INT NOT NULL DEFAULT 120 CHECK (rate_limit_per_min > 0),
   status                        VARCHAR(24) NOT NULL DEFAULT 'ACTIVE'
                                 CHECK (status IN ('ACTIVE', 'SUSPENDED')),
@@ -452,7 +452,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | | `GET / PATCH /api/v1/events/{id}` | 查看详情（含历史 Schema 版本）/ 更新校验策略、语义说明 |
 | | `POST /api/v1/events/{id}/schemas` | 发布新版本 JSON Schema（如 `v2`）并切换生效版本 |
 | | `POST /api/v1/events/{id}/playground` | **在线调试**：校验报文、预览命中的订阅列表，可选真实发送 |
-| **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与业务系统，配置 `mcpScopes` 与限流 |
+| **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与业务服务（`SERVICE`）；`mcpScopes` 与 MCP Key 仅对 `AGENT` 生效 |
 | | `POST /api/v1/consumers/{id}/rotate-secret` | 轮换 Webhook 签名密钥或 MCP API Key |
 | **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（HTTP Webhook 接收端、CEL 过滤、实时/Digest 聚合与重试策略） |
 | | `POST /api/v1/subscriptions/preview-filter` | 在线输入 CEL 表达式 + 示例 Payload，即时返回过滤布尔结果 |

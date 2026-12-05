@@ -107,7 +107,7 @@ erDiagram
         string id PK
         string code UK "如 ec-core / feishu-hr / agent-aira"
         string name
-        string source_kind "SYSTEM / SAAS / AGENT"
+        string source_kind "SERVICE / SAAS / AGENT"
         string plugin_type "http_push / feishu_ws / mcp"
         jsonb config "加密凭证与连接配置"
         string status "ENABLED / DISABLED"
@@ -137,7 +137,7 @@ erDiagram
         string id PK
         string code UK "如 agent-aira / agent-it / sys-payroll"
         string name
-        string consumer_type "AGENT / SYSTEM"
+        string consumer_type "AGENT / SERVICE"
         string owner
         string signing_secret "Webhook HMAC 密钥"
     }
@@ -319,7 +319,7 @@ export interface EventSinkPlugin {
    - Schema 版本管理与变更记录；
    - **Event Playground**：一键按 Schema 生成示例报文模拟发送，实时预览参数校验与命中的订阅者。
 3. **消费者与订阅中心**：
-   - 区分 `AGENT` / `SYSTEM` 管理消费方与密钥；
+   - 区分 `AGENT` / `SERVICE` 管理消费方与密钥（MCP 权限与 MCP Key 仅对 `AGENT` 类型生效）；
    - 配置订阅：选择事件 → 配置 **HTTP Webhook** 接收地址与超时 → 编写并在线试跑 **CEL 过滤表达式** → 选择 **实时 / Digest 聚合** → 配置重试策略。
 4. **全链路追踪与重放中心**：
    - 按 `correlationId` 展示跨系统、跨多 Agent 的**事件传播链路树**；

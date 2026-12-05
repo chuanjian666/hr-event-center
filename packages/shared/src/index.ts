@@ -1,6 +1,7 @@
 export * from './types'
 export * from './plugins'
 export * from './engine/schemaValidator'
+export * from './engine/schemaInferrer'
 export * from './engine/filterEvaluator'
 export * from './engine/loopGuard'
 export * from './contracts'

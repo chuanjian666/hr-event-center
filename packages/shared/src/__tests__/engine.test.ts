@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { evaluateFilter, guardLineage, sinkPlugins, validatePayload, type EventInstance, type Schema } from '../index'
+import {
+  compileSchema,
+  DomainError,
+  evaluateFilter,
+  guardLineage,
+  inferSchemaFromJson,
+  sinkPlugins,
+  validatePayload,
+  type EventInstance,
+  type InferSchemaOptions,
+  type Schema,
+} from '../index'
 
 const schema: Schema = {
   type: 'object',
@@ -35,6 +46,197 @@ describe('event contracts', () => {
       ).allowed
     ).toBe(false)
   })
+})
+describe('JSON schema inference', () => {
+  function infer(sample: unknown, options?: InferSchemaOptions) {
+    const result = inferSchemaFromJson(sample, options)
+    expect(compileSchema(result)).toBeTypeOf('function')
+    expect(validatePayload(result, sample, 'STRICT').allowed).toBe(true)
+    return result
+  }
+
+  it('infers JSON types and only requires observed properties', () => {
+    const sample = {
+      name: '2026-12-05',
+      count: 2,
+      active: false,
+      value: null,
+      员工: { id: 'A1' },
+      tags: ['a', 'b'],
+      amounts: [1, 2.5],
+      flags: [true, false],
+      empty: [],
+      mixed: ['a', 1],
+      unknown: [null, null],
+      settings: {},
+    }
+    expect(infer(sample)).toEqual({
+      type: 'object',
+      required: Object.keys(sample),
+      properties: {
+        name: { type: 'string' },
+        count: { type: 'number' },
+        active: { type: 'boolean' },
+        value: {},
+        员工: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+        tags: { type: 'array', items: { type: 'string' } },
+        amounts: { type: 'array', items: { type: 'number' } },
+        flags: { type: 'array', items: { type: 'boolean' } },
+        empty: { type: 'array', items: { type: 'object', properties: {} } },
+        mixed: { type: 'array', items: {} },
+        unknown: { type: 'array', items: {} },
+        settings: { type: 'object', properties: {} },
+      },
+    })
+  })
+
+  it('combines observations across nested arrays and objects', () => {
+    const result = infer({
+      rows: [
+        { id: 1, team: { a: 'x' }, slots: [], value: 1, level: false },
+        { id: 2, team: { a: 'y', b: 3 }, slots: [[{ x: 1 }]], value: 'a', level: null, note: 'new' },
+        { id: 3, team: {}, slots: [[{ y: 2 }, { x: 3, y: 4 }]], value: true, level: true },
+      ],
+    })
+    expect(result.properties?.rows.items).toEqual({
+      type: 'object',
+      required: ['id', 'team', 'slots', 'value', 'level'],
+      properties: {
+        id: { type: 'number' },
+        team: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } },
+        slots: {
+          type: 'array',
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { x: { type: 'number' }, y: { type: 'number' } },
+            },
+          },
+        },
+        value: {},
+        level: {},
+        note: { type: 'string' },
+      },
+    })
+    expect(infer({ rows: [[], [2], ['x']] }).properties?.rows.items).toEqual({ type: 'array', items: {} })
+  })
+
+  it('replaces the field set and carries forward metadata that fits every observation', () => {
+    const existing: Schema = {
+      type: 'object',
+      required: ['old'],
+      properties: {
+        old: { type: 'number' },
+        rows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              date: { type: 'string', format: 'date', description: '入职日期' },
+              role: { type: 'string', enum: ['HR', 'IT'] },
+              status: { type: 'string', description: '处理状态', enum: ['open'] },
+              email: { type: 'string', format: 'email' },
+            },
+          },
+        },
+      },
+    }
+    const result = infer(
+      {
+        rows: [
+          { date: '2026-12-05', role: 'HR', status: 'open', email: 'a@example.org' },
+          { date: '2026-12-06', role: 'IT', status: 'closed', email: 'unknown' },
+        ],
+      },
+      { existing }
+    )
+    expect(Object.keys(result.properties!)).toEqual(['rows'])
+    expect(result.properties?.rows.items?.properties).toEqual({
+      date: { type: 'string', format: 'date', description: '入职日期' },
+      role: { type: 'string', enum: ['HR', 'IT'] },
+      status: { type: 'string', description: '处理状态' },
+      email: { type: 'string' },
+    })
+  })
+
+  it('merges optional fields recursively and preserves existing constraints and payloads', () => {
+    const existing: Schema = {
+      type: 'object',
+      required: ['rows'],
+      properties: {
+        old: { type: 'boolean' },
+        rows: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            required: ['role'],
+            properties: {
+              role: { type: 'string', enum: ['HR'], description: '角色' },
+            },
+          },
+        },
+        flexible: { type: 'array' },
+      },
+    }
+    const before = structuredClone(existing)
+    const result = infer(
+      {
+        rows: [{ role: 'HR', team: { id: 1 } }],
+        flexible: [{ id: 2 }],
+        active: true,
+      },
+      { mode: 'merge', existing }
+    )
+    expect(existing).toEqual(before)
+    expect(result.required).toEqual(['rows'])
+    expect(result.properties?.old).toEqual({ type: 'boolean' })
+    expect(result.properties?.active).toEqual({ type: 'boolean' })
+    expect(result.properties?.rows).toEqual({
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        required: ['role'],
+        properties: {
+          role: { type: 'string', enum: ['HR'], description: '角色' },
+          team: { type: 'object', properties: { id: { type: 'number' } } },
+        },
+      },
+    })
+    expect(validatePayload(result, { rows: [{ role: 'HR' }], flexible: [5] }, 'STRICT').allowed).toBe(true)
+    expect(inferSchemaFromJson({ rows: 1, old: null }, { mode: 'merge', existing })).toEqual(existing)
+  })
+
+  it('uses replacement when there is no existing object schema to merge', () => {
+    for (const existing of [undefined, { type: 'string' }]) {
+      expect(infer({ id: 1 }, { mode: 'merge', existing })).toEqual({
+        type: 'object',
+        required: ['id'],
+        properties: { id: { type: 'number' } },
+      })
+    }
+  })
+
+  it('rejects non-object roots', () => {
+    for (const sample of [[], 'text', 0, false, null, undefined, new Date(), new Map()]) {
+      expect(() => inferSchemaFromJson(sample)).toThrow(
+        expect.objectContaining({ code: 'INVALID_JSON_SAMPLE', message: '请粘贴 JSON 对象文本' })
+      )
+    }
+  })
+
+  it.each(['', '__proto__', 'prototype', 'constructor', 'a.b', 'a[]', 'a[', 'a]'])(
+    'rejects the key "%s" even inside a mixed array',
+    (key) => {
+      const sample = { mixed: [null, [{ [key]: 1 }]] }
+      expect(() => inferSchemaFromJson(sample)).toThrow(DomainError)
+      expect(() => inferSchemaFromJson(sample)).toThrow(
+        expect.objectContaining({ code: 'INVALID_FIELD_NAME' })
+      )
+    }
+  )
 })
 describe('safe CEL subset', () => {
   const data = { milestone: 'DAY_1', item: { count: 2 }, active: true }

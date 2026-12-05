@@ -1,0 +1,4 @@
+playwright
+edge-tts
+pillow
+imageio-ffmpeg

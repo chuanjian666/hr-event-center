@@ -93,9 +93,9 @@ export function OverviewPage() {
   const root = s.instances.find(
     (e) =>
       e.eventType === eventTypes.ec &&
-      s.instances.some((child) => child.causationId === e.id && child.eventType === eventTypes.risk)
+      s.instances.some((child) => child.causationId === e.id && child.eventType === eventTypes.followup)
   )
-  const child = root && s.instances.find((e) => e.causationId === root.id && e.eventType === eventTypes.risk)
+  const child = root && s.instances.find((e) => e.causationId === root.id && e.eventType === eventTypes.followup)
   const callback = s.deliveries.find((d) => d.eventIds.includes(root?.id ?? '') && d.consumerCode === 'agent-aira')
   const care = s.deliveries.find((d) => d.eventIds.includes(child?.id ?? '') && d.consumerCode === 'agent-care')
   const nodes = [
@@ -108,8 +108,8 @@ export function OverviewPage() {
       color: 'violet',
     },
     {
-      title: '入职风险预警',
-      code: 'aira.onboarding.risk',
+      title: '试用期跟进待办',
+      code: eventTypes.followup,
       sub: '派生事件 · HOP 1',
       icon: <BranchesOutlined />,
       color: 'indigo',
@@ -168,7 +168,7 @@ export function OverviewPage() {
           <div className="flow-canvas">
             <div className="flow-caption">
               <span className="pulse" />
-              入职 180 天 · 风险关怀
+              入职 180 天 · 事件流转示例
             </div>
             <div className="flow-nodes">
               {nodes.map((n) => (

@@ -63,7 +63,7 @@ export function McpHubPage() {
   if (!consumer) return <Alert type="info" showIcon message="请先在消费者注册表中注册一个模拟身份。" />
   const actor = consumer.code
   function demo(t: ToolName, identity: string): JsonObject {
-    const risk = s.definitions.find((d) => d.eventType === eventTypes.risk)!
+    const followup = s.definitions.find((d) => d.eventType === eventTypes.followup)!
     switch (t) {
       case 'list_event_catalog':
         return {}
@@ -71,10 +71,10 @@ export function McpHubPage() {
         return { eventType: eventTypes.ec }
       case 'publish_event':
         return {
-          eventType: risk.eventType,
+          eventType: followup.eventType,
           subject: 'emp:E100234',
           causationId: s.instances.find((e) => e.eventType === eventTypes.ec)?.id ?? '',
-          data: activeVersion(risk).samplePayload,
+          data: activeVersion(followup).samplePayload,
         }
       case 'query_event_history':
         return { sinceHours: 24, limit: 10 }
@@ -186,9 +186,9 @@ export function McpHubPage() {
               {tool === 'publish_event' && (
                 <Button
                   onClick={() => {
-                    const parent = s.instances.find((e) => e.eventType === eventTypes.risk)
+                    const parent = s.instances.find((e) => e.eventType === eventTypes.followup)
                     if (!parent) {
-                      void message.info('暂无入职风险事件，请先发布一条风险事件，再载入循环示例。')
+                      void message.info('请先发布一条试用期跟进待办，再载入循环示例。')
                       return
                     }
                     const args = demo(tool, actor)

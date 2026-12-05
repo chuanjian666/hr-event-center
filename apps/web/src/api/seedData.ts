@@ -15,7 +15,13 @@ export const eventTypes = {
   ec: 'ec.onboarding.milestone.reminder',
   approval: 'feishu.approval.instance.changed',
   org: 'feishu.hr.employee.changed',
-  risk: 'aira.onboarding.risk.detected',
+  followup: 'aira.probation.followup.created',
+}
+export const followupCopy = {
+  name: '试用期跟进待办',
+  description: 'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',
+  reason: '入职满 90 天转正面谈待安排',
+  subscription: '试用期面谈跟进',
 }
 const str = (description: string, pii = false): Schema => ({
   type: 'string',
@@ -181,18 +187,18 @@ export function seedConfiguration(now: number): RuntimeState {
       'CONFIDENTIAL'
     ),
     definition(
-      eventTypes.risk,
-      '入职风险预警',
+      eventTypes.followup,
+      followupCopy.name,
       'agent_derived',
-      'Aira 分析入职里程碑后派生风险事件，由关怀 Agent 跟进。',
+      followupCopy.description,
       'agent-aira',
       object({
         empId: str('员工编号'),
-        riskLevel: { ...str('风险等级'), enum: ['LOW', 'MEDIUM', 'HIGH'] },
-        reason: str('风险说明'),
+        riskLevel: { ...str('跟进紧急程度'), enum: ['LOW', 'MEDIUM', 'HIGH'] },
+        reason: str('跟进原因'),
         hrbpId: str('负责 HRBP', true),
       }),
-      { empId: 'E100234', riskLevel: 'MEDIUM', reason: '转正面谈尚未完成', hrbpId: 'BP021' },
+      { empId: 'E100234', riskLevel: 'MEDIUM', reason: followupCopy.reason, hrbpId: 'BP021' },
       'CONFIDENTIAL'
     ),
   ]
@@ -273,7 +279,7 @@ export function seedConfiguration(now: number): RuntimeState {
         filterExpr: "data.milestone == 'DAY_1'",
         transformRule: { mode: 'REDACT', redactFields: ['employees[].hrbpId', 'employees[].email'] },
       }),
-      subscription('sub-care', '入职风险关怀', 'agent-care', eventTypes.risk, {
+      subscription('sub-care', followupCopy.subscription, 'agent-care', eventTypes.followup, {
         transformRule: { mode: 'REDACT', redactFields: ['hrbpId'] },
       }),
       subscription('sub-payroll', '部门薪酬异动汇总', 'sys-payroll', eventTypes.org, {

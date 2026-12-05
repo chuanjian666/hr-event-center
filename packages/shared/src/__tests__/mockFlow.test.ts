@@ -29,6 +29,29 @@ function setup() {
   }
 }
 describe('persisted mock control plane', () => {
+  it('restores the renamed follow-up event with its subscriptions, parent trace and custom settings', () => {
+    const { engine, storage } = setup()
+    const legacy = 'aira.onboarding.risk.detected'
+    const old = structuredClone(engine.getSnapshot())
+    const def = old.definitions.find((d) => d.eventType === eventTypes.followup)!
+    const child = old.instances.find((e) => e.eventType === eventTypes.followup)!
+    const sub = old.subscriptions.find((s) => s.id === 'sub-care')!
+    def.eventType = sub.eventType = child.eventType = legacy
+    def.name = '入职风险预警'
+    sub.name = '自定义面谈提醒'
+    storage.setItem(STORAGE_KEY, JSON.stringify(old))
+    const restored = new MockEngine(storage)
+    const state = restored.getSnapshot()
+    expect(state.definitions.find((d) => d.id === def.id)).toMatchObject({
+      eventType: 'aira.probation.followup.created', name: '试用期跟进待办',
+    })
+    expect(state.instances.find((e) => e.id === child.id)).toMatchObject({
+      eventType: eventTypes.followup, causationId: child.causationId,
+    })
+    expect(state.subscriptions.find((s) => s.id === sub.id)).toMatchObject({
+      eventType: eventTypes.followup, name: '自定义面谈提醒',
+    })
+  })
   it('publishes EC, applies CEL and masking, completes Aira callback and forwards a derived event to Care', () => {
     const { engine, sample, advance, storage } = setup()
     const input = {
@@ -52,7 +75,7 @@ describe('persisted mock control plane', () => {
       .getSnapshot()
       .deliveries.find((d) => d.consumerCode === 'agent-aira' && d.eventIds.includes(root.eventId))!
     expect(aira).toMatchObject({ callbackStatus: 'SUCCEEDED', callbackSummary: { notifiedHrbpCount: 3 } })
-    const input2 = { eventType: eventTypes.risk, causationId: root.eventId, data: sample(eventTypes.risk) }
+    const input2 = { eventType: eventTypes.followup, causationId: root.eventId, data: sample(eventTypes.followup) }
     const child = engine.callTool('agent-aira', 'publish_event', input2) as PublishResult
     expect(child).toMatchObject({ correlationId: root.correlationId, hopCount: 1, matchedSubscriptions: 1 })
     const care = engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(child.eventId))!
@@ -121,7 +144,7 @@ describe('persisted mock control plane', () => {
   })
   it('enforces approvals, pauses, source toggles and atomic validation failures', () => {
     const { engine, sample } = setup()
-    const input = { eventType: eventTypes.risk, data: sample(eventTypes.risk) }
+    const input = { eventType: eventTypes.followup, data: sample(eventTypes.followup) }
     const sub: Subscription = {
       ...engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-care')!,
       id: '',

@@ -23,7 +23,7 @@ import {
   type ToolName,
   type TransformRule,
 } from '@hrmc/shared'
-import { eventTypes, seedConfiguration } from './seedData'
+import { eventTypes, followupCopy, seedConfiguration } from './seedData'
 import { attempt, definitionOf, id, preview, publish, requireItem, tickDue, windowEnd } from './routing'
 import { invokeTool } from './mcp'
 
@@ -56,8 +56,8 @@ export function seedState(now: number): RuntimeState {
   failed.attempts = []
   for (let i = 0; i < 3; i++) attempt(failed, now - (42 - i) * 60000, true)
   emit(eventTypes.org, 7)
-  const parent = emit(eventTypes.ec, 3)
-  const child = emit(eventTypes.risk, 2, {}, parent.eventId)
+  const parent = emit(eventTypes.ec, 3, { milestone: 'DAY_90' })
+  const child = emit(eventTypes.followup, 2, {}, parent.eventId)
   const aira = state.deliveries.find(
     (d) => d.eventIds.includes(parent.eventId) && d.consumerCode === 'agent-aira'
   )!
@@ -104,6 +104,28 @@ function replace<T extends { id: string }>(rows: T[], item: T) {
   if (index < 0) rows.unshift(item)
   else rows[index] = item
 }
+// Keep existing local subscriptions and trace IDs usable after the demo event rename.
+function upgradeFollowup(state: RuntimeState) {
+  const legacy = 'aira.onboarding.risk.detected'
+  const def = state.definitions.find((d) => d.eventType === legacy)
+  if (!def || state.definitions.some((d) => d.eventType === eventTypes.followup)) return state
+  def.eventType = eventTypes.followup
+  if (def.name === '入职风险预警') def.name = followupCopy.name
+  if (def.description === 'Aira 分析入职里程碑后派生风险事件，由关怀 Agent 跟进。')
+    def.description = followupCopy.description
+  for (const version of def.versions) {
+    if (version.samplePayload.reason === '转正面谈尚未完成')
+      version.samplePayload.reason = followupCopy.reason
+  }
+  for (const sub of state.subscriptions.filter((s) => s.eventType === legacy)) {
+    sub.eventType = def.eventType
+    if (sub.name === '入职风险关怀') sub.name = followupCopy.subscription
+  }
+  for (const event of state.instances) {
+    if (event.eventType === legacy) event.eventType = def.eventType
+  }
+  return state
+}
 function readSnapshot(raw: string | null | undefined): RuntimeState | undefined {
   if (!raw) return undefined
   try {
@@ -119,7 +141,7 @@ function readSnapshot(raw: string | null | undefined): RuntimeState | undefined 
       'auditLogs',
     ]
     if (isObject(state) && collections.every((key) => Array.isArray(state[key])))
-      return state as unknown as RuntimeState
+      return upgradeFollowup(state as unknown as RuntimeState)
   } catch {
     /* A truncated local snapshot can be restored from the demo seed. */
   }

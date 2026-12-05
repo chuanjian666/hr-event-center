@@ -29,13 +29,14 @@ function setup() {
   }
 }
 describe('persisted mock control plane', () => {
-  it('seeds the three supported sources and fresh webhook subscriptions over a v2 snapshot', () => {
+  it('seeds the three supported sources and fresh webhook subscriptions over a v3 snapshot', () => {
     const { engine, storage, contents } = setup()
     contents.clear()
-    storage.setItem('hrmc.phase1.v2', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
+    storage.setItem('hrmc.phase1.v3', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
     const { sources, subscriptions } = new MockEngine(storage).getSnapshot()
-    expect(contents.has('hrmc.phase1.v3')).toBe(true)
+    expect(contents.has('hrmc.phase1.v4')).toBe(true)
     expect(sources.map((source) => source.code)).toEqual(['ec-core', 'feishu-hr', 'agent-aira'])
+    expect(sources.find((source) => source.code === 'ec-core')?.sourceKind).toBe('SERVICE')
     expect(subscriptions.find((s) => s.id === 'sub-payroll')).toMatchObject({
       sinkType: 'webhook',
       sinkConfig: { url: 'https://sys-payroll.example.test/events', method: 'POST' },
@@ -45,6 +46,40 @@ describe('persisted mock control plane', () => {
       sinkType: 'webhook',
       sinkConfig: { url: 'https://agent-care.example.test/approvals', method: 'POST' },
     })
+  })
+  it('denies MCP tools, resources and MCP key rotation to the payroll service', () => {
+    const { engine } = setup()
+    const payroll = engine.getSnapshot().consumers.find((c) => c.code === 'sys-payroll')!
+    expect(payroll).toMatchObject({ consumerType: 'SERVICE', mcpScopes: [] })
+    expect(payroll.mcpKeyPrefix).toBeUndefined()
+    const forbidden = expect.objectContaining({ code: 'FORBIDDEN', message: '仅 AGENT 类型消费者可调用 MCP 工具' })
+    expect(() => engine.callTool(payroll.code, 'query_event_history', {})).toThrow(forbidden)
+    expect(() => engine.readResource(payroll.code, 'hrmc://catalog/events')).toThrow(forbidden)
+    expect(() => engine.readResource(payroll.code, 'hrmc://catalog/events/' + eventTypes.ec)).toThrow(forbidden)
+    expect(() => engine.rotateKey(payroll.code, 'mcp')).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONSUMER', message: '仅 AGENT 类型消费者支持 MCP Key' })
+    )
+    expect(engine.rotateKey(payroll.code, 'signing')).toMatch(/^sig_/)
+  })
+  it('strips MCP fields on service registration and when an agent becomes a service', () => {
+    const { engine, storage } = setup()
+    const agent = engine.getSnapshot().consumers.find((c) => c.code === 'agent-it')!
+    const code = 'new-service'
+    const saved = () => engine.getSnapshot().consumers.find((c) => c.code === code)!
+    engine.saveConsumer({ ...agent, id: '', code, consumerType: 'SERVICE' })
+    expect(saved().mcpScopes).toEqual([])
+    expect(saved().mcpKeyPrefix).toBeUndefined()
+
+    engine.saveConsumer({ ...saved(), consumerType: 'AGENT', mcpScopes: ['catalog:read'] })
+    expect(saved().mcpKeyPrefix).toMatch(/^hrmc_mcp_/)
+    expect(engine.callTool(code, 'list_event_catalog', { category: 'onboarding' })).toHaveLength(1)
+
+    engine.saveConsumer({ ...saved(), consumerType: 'SERVICE' })
+    expect(saved().mcpScopes).toEqual([])
+    expect(saved().mcpKeyPrefix).toBeUndefined()
+    const restored = new MockEngine(storage).getSnapshot().consumers.find((c) => c.code === code)
+    expect(restored).toMatchObject({ consumerType: 'SERVICE', mcpScopes: [] })
+    expect(restored).not.toHaveProperty('mcpKeyPrefix')
   })
   it('delivers the full EC payload to matching webhooks, completes Aira callback and forwards to Care', () => {
     const { engine, sample, advance, storage } = setup()
@@ -245,9 +280,6 @@ describe('persisted mock control plane', () => {
       eventType: eventTypes.ec,
       version: 'v2',
     })
-    expect(() => engine.readResource('sys-payroll', 'hrmc://catalog/events')).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' })
-    )
     const child = engine.getSnapshot().instances.find((e) => e.causationId)!
     const trace = engine.getTrace(child.id)
     expect(trace.instances.map((e) => e.id)).toContain(child.causationId)

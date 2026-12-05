@@ -29,25 +29,27 @@ import {
 
 function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
   const [form] = Form.useForm<Consumer>()
+  const consumerType = Form.useWatch('consumerType', form)
   const act = useAction()
   const { modal } = App.useApp()
   function save(values: Consumer) {
+    const isAgent = values.consumerType === 'AGENT'
     const persist = () =>
       act(async () => {
         await apiClient.saveConsumer({
           ...values,
           ownerContact: values.ownerContact ?? '',
-          mcpScopes: values.mcpScopes ?? [],
+          mcpScopes: isAgent ? (values.mcpScopes ?? []) : [],
           id: item?.id ?? '',
           signingSecretPrefix: item?.signingSecretPrefix ?? '',
-          mcpKeyPrefix: item?.mcpKeyPrefix ?? '',
+          mcpKeyPrefix: isAgent ? item?.mcpKeyPrefix : undefined,
         })
         close()
       }, '消费者已保存')
     if (item?.status === 'ACTIVE' && values.status === 'SUSPENDED') {
       modal.confirm({
         title: '暂停此消费者？',
-        content: '其订阅路由与 MCP 权限将暂停生效。',
+        content: isAgent ? '其订阅路由与 MCP 权限将暂停生效。' : '其订阅路由将暂停生效。',
         okText: '确认暂停',
         onOk: persist,
       })
@@ -85,7 +87,7 @@ function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
         </Form.Item>
         <div className="form-pair">
           <Form.Item name="consumerType" label="类型" rules={required}>
-            <Select options={opts(['AGENT', 'SYSTEM'])} />
+            <Select options={opts(['AGENT', 'SERVICE'])} />
           </Form.Item>
           <Form.Item name="status" label="状态">
             <Select options={opts(['ACTIVE', 'SUSPENDED'])} />
@@ -100,9 +102,11 @@ function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
         <Form.Item name="rateLimitPerMin" label="每分钟请求上限" rules={required}>
           <InputNumber min={1} precision={0} />
         </Form.Item>
-        <Form.Item name="mcpScopes" label="MCP 权限">
-          <Checkbox.Group options={[...scopes]} />
-        </Form.Item>
+        {consumerType === 'AGENT' && (
+          <Form.Item name="mcpScopes" label="MCP 权限">
+            <Checkbox.Group options={[...scopes]} />
+          </Form.Item>
+        )}
       </Form>
     </Drawer>
   )
@@ -249,6 +253,8 @@ export function SubscriptionsPage() {
   const [rule, setRule] = useState<Subscription | 'new'>()
   const [secret, setSecret] = useState<string>()
   const act = useAction()
+  const rotate = (code: string, kind: 'mcp' | 'signing') =>
+    act(async () => setSecret(await apiClient.rotateKey(code, kind)), '凭证已轮换')
   const transition = (id: string, action: 'approve' | 'reject' | 'pause' | 'resume') =>
     act(() => apiClient.transitionSubscription(id, action), '订阅状态已更新')
   return (
@@ -281,7 +287,7 @@ export function SubscriptionsPage() {
               <Section title="消费者与 Agent">
                 <DataTable
                   rows={s.consumers}
-                  filter={{ label: '全部类型', values: ['AGENT', 'SYSTEM'], get: (c) => c.consumerType }}
+                  filter={{ label: '全部类型', values: ['AGENT', 'SERVICE'], get: (c) => c.consumerType }}
                   columns={[
                     { title: '消费者', render: (_, c) => <Label name={c.name} code={c.code} /> },
                     { title: '类型', render: (_, c) => <StatusBadge value={c.consumerType} /> },
@@ -289,13 +295,16 @@ export function SubscriptionsPage() {
                     { title: '限流 / 分钟', dataIndex: 'rateLimitPerMin' },
                     {
                       title: 'MCP 权限',
-                      render: (_, c) => (
-                        <div className="scopes">
-                          {c.mcpScopes.map((v) => (
-                            <span key={v}>{v}</span>
-                          ))}
-                        </div>
-                      ),
+                      render: (_, c) =>
+                        c.consumerType === 'AGENT' && c.mcpScopes.length > 0 ? (
+                          <div className="scopes">
+                            {c.mcpScopes.map((v) => (
+                              <span key={v}>{v}</span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="muted">—</span>
+                        ),
                     },
                     { title: '状态', render: (_, c) => <StatusBadge value={c.status} /> },
                     {
@@ -305,17 +314,14 @@ export function SubscriptionsPage() {
                           <Button type="link" size="small" onClick={() => setConsumer(c)}>
                             编辑
                           </Button>
-                          {(['mcp', 'signing'] as const).map((kind) => (
-                            <Confirm
-                              title="确认轮换当前凭证？"
-                              key={kind}
-                              onConfirm={() =>
-                                act(async () => setSecret(await apiClient.rotateKey(c.code, kind)), '凭证已轮换')
-                              }
-                            >
-                              {kind === 'mcp' ? '轮换 MCP Key' : '轮换签名'}
+                          {c.consumerType === 'AGENT' && (
+                            <Confirm title="确认轮换当前凭证？" onConfirm={() => rotate(c.code, 'mcp')}>
+                              轮换 MCP Key
                             </Confirm>
-                          ))}
+                          )}
+                          <Confirm title="确认轮换当前凭证？" onConfirm={() => rotate(c.code, 'signing')}>
+                            轮换签名
+                          </Confirm>
                         </Space>
                       ),
                     },

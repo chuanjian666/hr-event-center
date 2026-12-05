@@ -13,7 +13,7 @@ const colors: Record<string, string> = {
   PENDING: 'amber',
   PROCESSING: 'blue',
   REALTIME: 'blue',
-  SYSTEM: 'blue',
+  SERVICE: 'blue',
   SAAS: 'cyan',
   DLQ: 'red',
   FAILED: 'red',

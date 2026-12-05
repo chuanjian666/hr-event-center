@@ -25,7 +25,7 @@ export function SourcesPage() {
         code: '',
         name: '',
         pluginType: 'http_push',
-        sourceKind: 'SYSTEM',
+        sourceKind: 'SERVICE',
         status: 'ENABLED',
         config: { path: '/api/v1/events/publish' },
       }
@@ -145,7 +145,7 @@ export function SourcesPage() {
               <Input disabled={editing !== 'new'} />
             </Form.Item>
             <Form.Item name="sourceKind" label="来源类型" rules={required}>
-              <Select options={opts(['SYSTEM', 'SAAS', 'AGENT'])} />
+              <Select options={opts(['SERVICE', 'SAAS', 'AGENT'])} />
             </Form.Item>
           </div>
           <Form.Item name="pluginType" label="接入插件" rules={required}>

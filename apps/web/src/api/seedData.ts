@@ -204,7 +204,7 @@ export function seedConfiguration(now: number): RuntimeState {
       ownerContact: code + '@example.test',
       rateLimitPerMin: 120,
       status: 'ACTIVE',
-      mcpKeyPrefix: 'hrmc_mcp_' + code.slice(-3),
+      mcpKeyPrefix: consumerType === 'AGENT' ? 'hrmc_mcp_' + code.slice(-3) : undefined,
       signingSecretPrefix: 'sig_' + code.slice(-3),
     }
   }
@@ -231,7 +231,7 @@ export function seedConfiguration(now: number): RuntimeState {
   }
   return {
     sources: [
-      source('ec-core', 'EC 员工中心', 'SYSTEM', 'http_push', { path: '/api/v1/events/publish' }),
+      source('ec-core', 'EC 员工中心', 'SERVICE', 'http_push', { path: '/api/v1/events/publish' }),
       source('feishu-hr', '飞书开放平台', 'SAAS', 'feishu_ws', {
         appId: 'cli_demo_hr',
         appSecret: '••••••••',
@@ -248,7 +248,7 @@ export function seedConfiguration(now: number): RuntimeState {
         'history:read',
         'delivery:callback',
       ]),
-      consumer('sys-payroll', '薪酬系统', '蒋宁', 'SYSTEM', ['history:read']),
+      consumer('sys-payroll', '薪酬系统', '蒋宁', 'SERVICE', []),
     ],
     subscriptions: [
       subscription('sub-aira', '入职里程碑分析', 'agent-aira', eventTypes.ec),

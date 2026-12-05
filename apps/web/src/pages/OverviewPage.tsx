@@ -65,8 +65,8 @@ export function OverviewPage() {
       detail:
         'Agent ' +
         agentCount +
-        ' · 系统 ' +
-        live.filter((sub) => s.consumers.find((c) => c.code === sub.consumerCode)?.consumerType === 'SYSTEM')
+        ' · 业务服务 ' +
+        live.filter((sub) => s.consumers.find((c) => c.code === sub.consumerCode)?.consumerType === 'SERVICE')
           .length,
       icon: <BranchesOutlined />,
       color: 'violet',

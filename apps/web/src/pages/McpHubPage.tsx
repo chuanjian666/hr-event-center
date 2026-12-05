@@ -52,7 +52,8 @@ function ResourcePreview({ actor, uri }: { actor: string; uri: string }) {
 export function McpHubPage() {
   const s = useRuntime()
   const [selectedActor, setActor] = useState('agent-aira')
-  const consumer = s.consumers.find((c) => c.code === selectedActor) ?? s.consumers[0]
+  const agents = s.consumers.filter((c) => c.consumerType === 'AGENT')
+  const consumer = agents.find((c) => c.code === selectedActor) ?? agents[0]
   const [tool, setTool] = useState<ToolName>('list_event_catalog')
   const [raw, setRaw] = useState('{}')
   const [response, setResponse] = useState<{ value: unknown; ok: boolean }>()
@@ -60,7 +61,7 @@ export function McpHubPage() {
   const [type, setType] = useState(s.definitions[0].eventType)
   const act = useAction()
   const { message } = App.useApp()
-  if (!consumer) return <Alert type="info" showIcon message="请先在消费者注册表中注册一个模拟身份。" />
+  if (!consumer) return <Alert type="info" showIcon message="请先在消费者注册表中注册一个 AGENT 类型的模拟身份。" />
   const actor = consumer.code
   function demo(t: ToolName, identity: string): JsonObject {
     const followup = s.definitions.find((d) => d.eventType === eventTypes.followup)!
@@ -116,7 +117,7 @@ export function McpHubPage() {
             aria-label="模拟身份"
             value={actor}
             onChange={(v) => choose(tool, v)}
-            options={s.consumers.map((c) => ({ value: c.code, label: c.name + ' · ' + c.code }))}
+            options={agents.map((c) => ({ value: c.code, label: c.name + ' · ' + c.code }))}
           />
         }
       />
@@ -270,7 +271,7 @@ export function McpHubPage() {
               <Section title="MCP 调用审计">
                 <DataTable
                   rows={s.auditLogs}
-                  filter={{ label: '全部身份', values: s.consumers.map((c) => c.code), get: (l) => l.actor }}
+                  filter={{ label: '全部身份', values: agents.map((c) => c.code), get: (l) => l.actor }}
                   columns={[
                     { title: '调用时间', render: (_, l) => timeText(l.createdAt) },
                     { title: '身份', dataIndex: 'actor' },

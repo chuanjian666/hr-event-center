@@ -101,6 +101,8 @@ export function invokeTool(
     state.consumers.find((c) => c.code === actor),
     '身份不存在'
   )
+  if (consumer.consumerType !== 'AGENT')
+    throw new DomainError('FORBIDDEN', '仅 AGENT 类型消费者可调用 MCP 工具')
   if (consumer.status !== 'ACTIVE' || !consumer.mcpScopes.includes(toolScopes[tool])) {
     throw new DomainError('FORBIDDEN', '当前身份缺少有效权限 ' + toolScopes[tool])
   }

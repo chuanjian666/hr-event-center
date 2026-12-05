@@ -24,7 +24,7 @@ import { eventTypes, seedConfiguration } from './seedData'
 import { attempt, definitionOf, id, preview, publish, requireItem, tickDue, windowEnd } from './routing'
 import { invokeTool } from './mcp'
 
-export const STORAGE_KEY = 'hrmc.phase1.v3'
+export const STORAGE_KEY = 'hrmc.phase1.v4'
 export type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 export function seedState(now: number): RuntimeState {
   const state = seedConfiguration(now)
@@ -308,6 +308,8 @@ export class MockEngine {
           s.consumers.find((row) => row.code === code),
           '消费者不存在'
         )
+        if (kind === 'mcp' && item.consumerType !== 'AGENT')
+          throw new DomainError('INVALID_CONSUMER', '仅 AGENT 类型消费者支持 MCP Key')
         item[kind === 'mcp' ? 'mcpKeyPrefix' : 'signingSecretPrefix'] = key.slice(0, 15)
       }
       return key
@@ -321,10 +323,12 @@ export class MockEngine {
         )
       )
         throw new DomainError('INVALID_CODE', '消费者编码重复或已绑定')
+      const isAgent = input.consumerType === 'AGENT'
       replace(s.consumers, {
         ...input,
         id: input.id || crypto.randomUUID(),
-        mcpKeyPrefix: input.mcpKeyPrefix || generatedKey('hrmc_mcp_').slice(0, 15),
+        mcpScopes: isAgent ? input.mcpScopes : [],
+        mcpKeyPrefix: isAgent ? input.mcpKeyPrefix || generatedKey('hrmc_mcp_').slice(0, 15) : undefined,
         signingSecretPrefix: input.signingSecretPrefix || generatedKey('sig_').slice(0, 10),
       })
     })

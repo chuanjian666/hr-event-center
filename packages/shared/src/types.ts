@@ -24,7 +24,7 @@ export interface EventSource {
   id: string
   code: string
   name: string
-  sourceKind: 'SYSTEM' | 'SAAS' | 'AGENT'
+  sourceKind: 'SERVICE' | 'SAAS' | 'AGENT'
   pluginType: SourcePlugin
   status: 'ENABLED' | 'DISABLED' | 'ERROR'
   config: JsonObject
@@ -59,13 +59,13 @@ export interface Consumer {
   id: string
   code: string
   name: string
-  consumerType: 'AGENT' | 'SYSTEM'
+  consumerType: 'AGENT' | 'SERVICE'
   ownerName: string
   ownerContact: string
   rateLimitPerMin: number
   mcpScopes: Scope[]
   status: 'ACTIVE' | 'SUSPENDED'
-  mcpKeyPrefix: string
+  mcpKeyPrefix?: string
   signingSecretPrefix: string
 }
 export interface DigestConfig {

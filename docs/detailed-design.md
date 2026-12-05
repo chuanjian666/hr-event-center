@@ -1,7 +1,8 @@
-# HR 消息/事件中心详细设计文档（DDL · OpenAPI · MCP）
+# HR 消息/事件中心详细设计文档（v2.1 · DDL · OpenAPI · MCP）
 
 > 配套架构文档：[architecture.md](./architecture.md)  
-> 适用技术栈：TypeScript (Fastify) + PostgreSQL 16 + `pg-boss` + React 18 (AntD) + `@modelcontextprotocol/sdk`
+> 适用技术栈：TypeScript (Fastify) + PostgreSQL 16 + `pg-boss` + React 18 (AntD) + `@modelcontextprotocol/sdk`  
+> 当前范围聚焦：订阅投递仅实现 **HTTP Webhook**；暂不做 MQ/飞书机器人投递、字段脱敏裁剪及灰度影子模式。
 
 ---
 
@@ -94,7 +95,6 @@ CREATE TABLE event_schema_versions (
   event_id                      UUID NOT NULL REFERENCES event_definitions(id) ON DELETE CASCADE,
   version                       VARCHAR(32) NOT NULL,                 -- v1, v2 ...
   json_schema                   JSONB NOT NULL,                       -- 标准 JSON Schema (Draft-07 / 2020-12)
-  field_semantics               JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 字段级敏感度/业务注解，如 {"employees[].phone": {"pii": true}}
   sample_payload                JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 示例报文（Playground 与 Agent 文档）
   changelog                     TEXT NOT NULL DEFAULT '',
   created_by                    VARCHAR(64) NOT NULL DEFAULT 'system',
@@ -111,7 +111,7 @@ CREATE TABLE event_consumers (
   name                          VARCHAR(128) NOT NULL,
   description                   TEXT NOT NULL DEFAULT '',
   consumer_type                 VARCHAR(24) NOT NULL
-                                CHECK (consumer_type IN ('AGENT', 'SYSTEM', 'BOT')),
+                                CHECK (consumer_type IN ('AGENT', 'SYSTEM')),
   owner_name                    VARCHAR(64) NOT NULL DEFAULT '',
   owner_contact                 VARCHAR(128) NOT NULL DEFAULT '',     -- 飞书邮箱或 open_id
   signing_secret_encrypted      TEXT NOT NULL,                        -- 出站 Webhook HMAC-SHA256 签名密钥
@@ -138,18 +138,16 @@ CREATE TABLE event_subscriptions (
   event_id                      UUID NOT NULL REFERENCES event_definitions(id) ON DELETE CASCADE,
   name                          VARCHAR(128) NOT NULL,
   description                   TEXT NOT NULL DEFAULT '',
-  sink_type                     VARCHAR(64) NOT NULL,                 -- webhook / a2a / feishu_bot / kafka_producer
-  sink_config_public            JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 如 {"url": "https://aira.internal/events", "method": "POST"}
+  sink_type                     VARCHAR(64) NOT NULL DEFAULT 'webhook'
+                                CHECK (sink_type IN ('webhook')),     -- 当前阶段仅启用 HTTP Webhook
+  sink_config_public            JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 如 {"url": "https://aira.internal/events", "method": "POST", "timeout": 8000}
   sink_config_encrypted         TEXT,                                 -- 如自定义 Authorization Header / Token
   filter_expr                   TEXT,                                 -- CEL 过滤表达式，如 data.milestone == 'DAY_1'
-  transform_rule                JSONB NOT NULL DEFAULT '{"mode":"NONE"}'::jsonb,
-                                -- {"mode":"ALLOWLIST"|"REDACT"|"NONE", "includeFields":[], "redactFields":[]}
   delivery_mode                 VARCHAR(16) NOT NULL DEFAULT 'REALTIME'
                                 CHECK (delivery_mode IN ('REALTIME', 'DIGEST')),
   digest_config                 JSONB,
                                 -- {"windowType":"INTERVAL"|"CRON", "intervalSeconds":600, "cron":"0 9 * * *", "groupBy":"data.milestone", "maxBatchSize":100}
   retry_policy                  JSONB NOT NULL DEFAULT '{"maxAttempts":5,"initialDelaySec":10,"backoffMultiplier":3,"timeoutMs":8000}'::jsonb,
-  shadow_mode                   BOOLEAN NOT NULL DEFAULT FALSE,       -- 影子订阅：用于新 Agent 灰度调试
   status                        VARCHAR(24) NOT NULL DEFAULT 'ACTIVE'
                                 CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'PAUSED', 'REJECTED')),
   approved_by                   VARCHAR(64),
@@ -244,7 +242,6 @@ CREATE TABLE event_deliveries (
   event_instance_id             VARCHAR(64) REFERENCES event_instances(id) ON DELETE CASCADE, -- REALTIME 时必填
   digest_batch_id               VARCHAR(64) REFERENCES digest_batches(id) ON DELETE CASCADE,  -- DIGEST 时必填
   delivery_mode                 VARCHAR(16) NOT NULL CHECK (delivery_mode IN ('REALTIME', 'DIGEST')),
-  is_shadow                     BOOLEAN NOT NULL DEFAULT FALSE,
   delivery_status               VARCHAR(24) NOT NULL DEFAULT 'PENDING'
                                 CHECK (delivery_status IN ('PENDING', 'FILTERED_OUT', 'DELIVERED', 'RETRYING', 'FAILED', 'DLQ')),
   callback_status               VARCHAR(24) NOT NULL DEFAULT 'NONE'
@@ -253,7 +250,7 @@ CREATE TABLE event_deliveries (
   callback_expires_at           TIMESTAMPTZ,
   callback_summary              JSONB,                                -- Agent 回写的结构化处理摘要
   callback_received_at          TIMESTAMPTZ,
-  delivered_payload_snapshot    JSONB,                                -- 裁剪/脱敏后的实际出站报文快照（用于排障审计）
+  delivered_payload_snapshot    JSONB,                                -- 实际出站报文快照（用于排障审计）
   attempt_count                 INT NOT NULL DEFAULT 0,
   max_attempts                  INT NOT NULL DEFAULT 5,
   next_retry_at                 TIMESTAMPTZ,
@@ -414,10 +411,9 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | `X-HRMC-Attempt` | 当前第几次尝试 | `1` |
 | `X-HRMC-Callback-Url` | Agent 异步结果回写地址 | `https://events.hr.internal/api/v1/deliveries/dlv_.../callback` |
 | `X-HRMC-Callback-Token` | 单次投递回写短期 Token | `cbk_...` |
-| `X-HRMC-Shadow` | 是否为影子调试流量 | `false` |
 
 #### 实时投递报文体（`REALTIME`）
-即标准 CloudEvents 1.0 JSON（见架构文档 3.2 节），其中 `data` 已按订阅规则完成字段裁剪/脱敏。
+即标准 CloudEvents 1.0 JSON（见架构文档 3.2 节），直接透传经 Schema 校验后的完整事件 `data`。
 
 #### 聚合批次报文体（`DIGEST`）
 ```json
@@ -457,18 +453,18 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | **事件与 Schema** | `GET / POST /api/v1/events` | 查询事件目录 / 新建事件定义（同时创建 `v1` Schema） |
 | | `GET / PATCH /api/v1/events/{id}` | 查看详情（含历史 Schema 版本）/ 更新校验策略、敏感度、语义说明 |
 | | `POST /api/v1/events/{id}/schemas` | 发布新版本 JSON Schema（如 `v2`）并切换生效版本 |
-| | `POST /api/v1/events/{id}/playground` | **在线调试**：校验报文、预览命中哪些订阅及脱敏结果，可选真实发送 |
+| | `POST /api/v1/events/{id}/playground` | **在线调试**：校验报文、预览命中的订阅列表，可选真实发送 |
 | **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与业务系统，配置 `mcpScopes` 与限流 |
 | | `POST /api/v1/consumers/{id}/rotate-secret` | 轮换 Webhook 签名密钥或 MCP API Key |
-| **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（CEL 过滤、字段裁剪/脱敏、实时/Digest 聚合、影子模式） |
-| | `POST /api/v1/subscriptions/preview-filter` | 在线输入 CEL 表达式 + 示例 Payload，即时返回过滤布尔结果与脱敏后 JSON |
-| | `POST /api/v1/subscriptions/{id}/approve` | 敏感事件订阅审批通过 / 拒绝 |
+| **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（HTTP Webhook 接收端、CEL 过滤、实时/Digest 聚合与重试策略） |
+| | `POST /api/v1/subscriptions/preview-filter` | 在线输入 CEL 表达式 + 示例 Payload，即时返回过滤布尔结果 |
+| | `POST /api/v1/subscriptions/{id}/approve` | 机密事件订阅审批通过 / 拒绝 |
 | | `POST /api/v1/subscriptions/{id}/pause` / `resume` | 暂停 / 恢复投递 |
 | **追踪与重放** | `GET /api/v1/instances` | 按 `eventType`、`sourceCode`、`subject`、`correlationId`、时间范围分页检索 |
 | | `GET /api/v1/instances/{eventId}/trace` | 返回基于 `correlationId` 的**跨系统/跨多 Agent 传播链路树**与投递/回调明细 |
 | | `GET /api/v1/deliveries` | 按状态（如 `DLQ`、`FAILED`）或订阅筛选投递列表及尝试明细 |
 | | `POST /api/v1/deliveries/{deliveryId}/retry` | 单条失败/DLQ 投递立即重试 |
-| | `POST /api/v1/events/replay` | 按事件 ID 列表或时间范围 + 指定订阅批量重放（可选强制 `shadowMode: true`） |
+| | `POST /api/v1/events/replay` | 按事件 ID 列表或时间范围 + 指定订阅批量重放 |
 
 ---
 
@@ -479,14 +475,14 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 - **身份与权限**：
   - Agent 通过 `Authorization: Bearer <consumer_mcp_api_key>` 接入；
   - 严格校验 `event_consumers.mcp_scopes`（`catalog:read`、`event:publish`、`history:read`、`delivery:callback`）；
-  - 所有 MCP 调用均记录审计日志，且 `query_event_history` **仅返回该 Agent 有权限订阅的事件**，并自动套用对应订阅的字段脱敏规则，防止越权访问 HR 敏感数据。
+  - 所有 MCP 调用均记录审计日志，且 `query_event_history` **仅返回该 Agent 有权限订阅且命中其过滤条件的事件**，防止越权访问未订阅的 HR 事件。
 
 ### 3.2 MCP Resources（只读事件目录上下文）
 
 | Resource URI | MIME Type | 用途 |
 | :--- | :--- | :--- |
 | `hrmc://catalog/events` | `application/json` | 返回所有 `ACTIVE` 事件的摘要目录（`eventType`、`name`、`description`、`category`、`sensitivityLevel`） |
-| `hrmc://catalog/events/{eventType}` | `application/json` | 返回指定事件的完整 `jsonSchema`、`fieldSemantics` 与 `samplePayload` |
+| `hrmc://catalog/events/{eventType}` | `application/json` | 返回指定事件的完整 `jsonSchema` 与 `samplePayload` |
 
 ### 3.3 MCP Tools（5 个核心工具）
 
@@ -529,7 +525,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
   "type": "object",
   "required": ["eventType", "data"],
   "properties": {
-    "eventType": { "type": "string", "description": "已注册的事件类型，如 aira.onboarding.risk.detected" },
+    "eventType": { "type": "string", "description": "已注册的事件类型，如 aira.probation.followup.created" },
     "subject": { "type": "string", "description": "业务主体标识，如 emp:E100234" },
     "data": { "type": "object", "description": "必须符合该事件的 JSON Schema" },
     "idempotencyKey": { "type": "string", "description": "幂等键，防止 Agent 重试导致重复发事件" },
@@ -555,7 +551,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
   }
 }
 ```
-- **安全约束**：结果自动按当前 Agent 的订阅权限过滤并执行字段脱敏，不允许跨权限读取未授权的 `CONFIDENTIAL` 事件。
+- **安全约束**：结果严格按当前 Agent 已生效的订阅范围与 CEL 过滤条件筛选，不允许跨权限读取未订阅的 `CONFIDENTIAL` 事件。
 
 #### Tool 5: `report_delivery_result`
 - **所需权限**：`delivery:callback`
@@ -589,10 +585,10 @@ hr-message-center/
 │   ├── server/                 # Fastify + Drizzle + pg-boss + MCP Server + Plugins
 │   │   ├── src/
 │   │   │   ├── db/             # Drizzle schema & migrations
-│   │   │   ├── core/           # 事件校验、防死循环、CEL 过滤、脱敏、Digest 聚合调度、重试引擎
+│   │   │   ├── core/           # 事件校验、防死循环、CEL 过滤、Digest 聚合调度、重试引擎
 │   │   │   ├── plugins/
 │   │   │   │   ├── sources/    # http_push / feishu_ws / kafka_consumer
-│   │   │   │   └── sinks/      # webhook / feishu_bot / kafka_producer
+│   │   │   │   └── sinks/      # webhook（当前唯一内置，接口保留扩展）
 │   │   │   ├── routes/         # 数据面 API & 控制面 API
 │   │   │   └── mcp/            # 内置 MCP Server (Resources + 5 Tools)
 │   └── web/                    # React 18 + Vite + Ant Design 5 + @rjsf/antd

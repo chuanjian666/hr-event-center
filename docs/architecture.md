@@ -1,4 +1,4 @@
-# HR 消息/事件中心架构设计方案（v2 · 轻量化 & Agent-Native）
+# HR 消息/事件中心架构设计方案（v2.1 · 极简轻量化 & Agent-Native）
 
 ## 1. 背景与定位
 
@@ -9,22 +9,23 @@
 - **多事件源接入（上游）**：
   - 内部业务系统：如 **EC 员工中心**（员工入职 180 天周期管理，在 D1/D30/D90/D180 等阶段触发提醒事件 + 人员列表等结构化参数）；
   - 外部协同平台：如 **飞书**（飞书审批状态变更、人事与组织架构变动事件）；
-  - AI Agent 上游：如 **Aira** 等 Agent 在推理分析后产出的派生业务事件（如“入职异常风险预警”）；
-  - 存量消息中间件：如外部已有 **Kafka Topic**（作为可选插件按需桥接，而非系统内部强依赖）；
+  - AI Agent 上游：如 **Aira** 等 Agent 在推理分析后产出的派生业务事件（如“试用期跟进待办”）；
+  - 存量消息中间件：如外部已有 **Kafka Topic**（作为可选事件源插件按需桥接，而非系统内部强依赖）；
   - 可扩展事件源：支持插件化扩展（钉钉、企微、定时任务、数据库变更等）。
 - **多消费者按需订阅（下游）**：
   - **AI Agent 生态**：如 **Aira HR Agent** 订阅入职提醒后进行智能聚合与上下文补全再推送给 HRBP；未来培训、IT、督办、绩效等 Agent 按需订阅同一事件或派生事件；
-  - **传统业务系统**：薪酬、考勤、权限等系统通过 Webhook / Kafka 消费事件。
-- **可视化管理后台**：统一配置事件源、事件定义与参数 Schema、订阅规则（过滤/聚合/脱敏）、链路追踪与一键重放。
+  - **传统业务系统**：薪酬、考勤、权限等系统统一通过 **HTTP Webhook** 接收事件（当前阶段聚焦 HTTP Webhook 单一标准投递通道，MQ 投递与飞书直推暂不实现）。
+- **可视化管理后台**：统一配置事件源、事件定义与参数 Schema、订阅规则（CEL 过滤 / 实时或聚合投递）、链路追踪与一键重放。
+- **当前阶段明确暂不做（保持极简）**：下游 MQ（Kafka Producer）投递、飞书机器人直推、字段级数据脱敏/裁剪、以及灰度影子模式（Shadow Mode）；核心插件接口保留扩展能力，后续按需演进。
 
 ### 1.2 核心架构原则（为什么不采用 Novu 或重型 Kafka 底座）
 1. **极简轻量（Zero Heavy Infra）**：
    - 不强依赖 Kafka、MongoDB、Redis 等多套基础设施；
    - **1 个应用服务 + 1 个 PostgreSQL** 即可完成事件存储、可靠异步队列（`SKIP LOCKED` / `pg-boss`）、延迟重试、窗口聚合（Digest）与全链路审计；
-   - Kafka 仅作为可选的 **外部事件源 / 投递端插件**，需要桥接公司存量 Topic 时在页面开启即可。
+   - Kafka 仅作为可选的 **外部事件源插件**，需要桥接公司存量 Topic 时在页面开启即可。
 2. **Agent-Native 与传统业务系统并重**：
    - 借鉴 **Novu** 的参数 JSON Schema 强校验与 Digest 聚合理念，以及 **Inngest** 的轻量事件驱动与 Agent 调度思路；
-   - 既支持业务系统标准的 `HTTP API / Webhook / Kafka`，也原生内置 **MCP Server**、异步任务回调（兼容 **A2A**）、防 Agent 死循环保护与影子回放调试。
+   - 统一通过标准 **HTTP Webhook** 向业务系统与 AI Agent 投递，同时原生内置 **MCP Server**、异步任务回调与防 Agent 死循环保护。
 
 ---
 
@@ -54,12 +55,10 @@ flowchart LR
             PG_Q[["轻量任务队列 (pg-boss)<br/>实时分发 / Digest 聚合 / 延迟重试 / DLQ"]]
         end
 
-        subgraph Dispatch["3. 路由、聚合与投递层 (EventSink Plugins)"]
-            ROUTER["订阅匹配 + CEL 过滤<br/>+ 敏感字段裁剪/脱敏"]
+        subgraph Dispatch["3. 路由、聚合与投递层 (HTTP Webhook Sink)"]
+            ROUTER["订阅匹配 + CEL 条件过滤"]
             DIGEST["Digest 聚合窗口<br/>(可选批量合并)"]
-            K_WH["Webhook / A2A Sink<br/>(异步 202 + 回调回写)"]
-            K_KF["Kafka Sink (可选)"]
-            K_FS["Feishu Bot Sink"]
+            K_WH["HTTP Webhook Sink<br/>(HMAC 签名 + 异步 202 + 回调回写)"]
         end
 
         UI["4. 可视化管理后台 (React Web UI)"]
@@ -88,8 +87,6 @@ flowchart LR
     DIGEST --> K_WH --> AIRA
     DIGEST --> K_WH --> AGENT_DOWN
     DIGEST --> K_WH --> BIZ
-    DIGEST -.可选.-> K_KF --> BIZ
-    DIGEST --> K_FS
 
     AIRA -.异步回调结果 / 派生新事件.-> S_HTTP
     UI <--> PG_META
@@ -146,7 +143,7 @@ erDiagram
         string id PK
         string code UK "如 agent-aira / agent-it / sys-payroll"
         string name
-        string consumer_type "AGENT / SYSTEM / BOT"
+        string consumer_type "AGENT / SYSTEM"
         string owner
         string signing_secret "Webhook HMAC 密钥"
     }
@@ -155,14 +152,12 @@ erDiagram
         string id PK
         string consumer_id FK
         string event_id FK
-        string sink_type "webhook / a2a / kafka / feishu_bot"
-        jsonb sink_config "URL / Header / Auth / Topic"
+        string sink_type "webhook（当前唯一内置投递方式）"
+        jsonb sink_config "URL / Method / Timeout / Auth Header"
         string filter_expr "CEL 过滤表达式（可选）"
-        jsonb transform_rule "字段白名单裁剪 / 脱敏规则"
         string delivery_mode "REALTIME / DIGEST"
         jsonb digest_config "聚合窗口（如按 key 分组、每 10m 或定时 cron）"
         jsonb retry_policy "重试次数、退避、超时"
-        boolean shadow_mode "影子模式（仅演练记录或发往测试环境）"
         string status "PENDING / ACTIVE / PAUSED"
     }
 
@@ -249,10 +244,10 @@ sequenceDiagram
     MC->>Aira: 4. Webhook 推送 (含 X-Event-Id、回调 URL、HMAC 签名)
     Aira-->>MC: 5. 立即返回 202 Accepted（后台异步推理）
 
-    Note over Aira: Aira 按 HRBP 维度聚合人员列表<br/>推送飞书卡片，并识别出 2 位试用期高风险员工
+    Note over Aira: Aira 按 HRBP 维度聚合人员列表<br/>推送飞书卡片，并为待面谈员工创建跟进待办
 
     Aira->>MC: 6. 回调结果 (SUCCEEDED: 已推送 3 位 HRBP)
-    Aira->>MC: 7. 通过 MCP Tool 发布派生事件 aira.onboarding.risk.detected<br/>(携带同一 correlationId, causationId=evt_1, hop=1)
+    Aira->>MC: 7. 通过 MCP Tool 发布派生事件 aira.probation.followup.created<br/>(携带同一 correlationId, causationId=evt_1, hop=1)
 
     MC->>Care: 8. 匹配订阅条件并推送给下游关怀 Agent
     Care-->>MC: 9. 202 Accepted → 异步跟进处理
@@ -282,9 +277,8 @@ sequenceDiagram
 4. **异步投递 + 任务状态回写（Webhook / A2A 兼容）**
    - 下游 Agent 收到投递请求后只需在 `5s` 内返回 `202 Accepted`；
    - 投递请求头附带 `X-Callback-Url` 与短期回写 Token，Agent 完成长耗时推理后可回写处理状态（`SUCCEEDED` / `FAILED`）与结构化摘要，管理台可直观看到完整业务闭环（而非仅仅“HTTP 200 送达”）。
-5. **HR 最小数据裁剪 + 影子订阅与一键重放**
-   - 订阅侧支持配置字段白名单（Projection）与掩码脱敏，防止将敏感 HR 字段塞入无关 Agent 的 Prompt；
-   - 支持**影子模式（Shadow Mode）**与**历史真实事件一键重放**，方便新 Agent 上线前用真实历史事件回归评测，无需等待 EC 定时任务再次触发。
+5. **历史真实事件一键重放**
+   - 支持按事件 ID 或事件类型对指定订阅发起历史真实事件重放，方便新 Agent 或业务系统联调验证，无需等待上游定时任务再次触发。
 
 ---
 
@@ -304,7 +298,7 @@ export interface EventSourcePlugin {
 }
 
 export interface EventSinkPlugin {
-  readonly type: string;          // 如 "webhook" | "a2a" | "kafka_producer" | "feishu_bot"
+  readonly type: string;          // 当前首期仅内置 "webhook"，接口保留扩展能力
   readonly displayName: string;
   getConfigSchema(): JSONSchema;
   deliver(payload: DeliveryPayload, sinkConfig: Record<string, unknown>): Promise<DeliveryResult>;
@@ -318,9 +312,9 @@ export interface EventSinkPlugin {
 | **EventSource** | `mcp` | 上游 AI Agent | 通过内置 MCP `publish_event` 直接发布事件 |
 | **EventSource** | `feishu_ws` | 飞书审批 / 人事变动 | 官方长连接 SDK（免公网域名）、事件类型映射与去重 |
 | **EventSource** | `kafka_consumer` | 存量 Kafka Topic（可选） | 按需启用，JSONPath 提取标准事件体 |
-| **EventSink** | `webhook` | Aira 等 Agent & 业务系统 | HMAC 签名、`X-Event-Id`、异步 202、回调 URL、指数退避重试 |
-| **EventSink** | `feishu_bot` | 轻量直推通知 | 飞书机器人卡片消息下发 |
-| **EventSink** | `kafka_producer` | 高吞吐业务系统（可选） | 转发至指定下游 Kafka Topic |
+| **EventSink** | `webhook` | Aira 等 Agent & 业务系统（当前唯一内置） | HMAC 签名、`X-Event-Id`、异步 202、回调 URL、指数退避重试 |
+
+> 注：下游 MQ（`kafka_producer`）与轻量直推通知（`feishu_bot`）投递端当前阶段暂不实现，后续如业务需要可直接实现 `EventSinkPlugin` 插件扩展。
 
 ---
 
@@ -330,10 +324,10 @@ export interface EventSinkPlugin {
 2. **事件目录 & 参数 Schema**：
    - 可视化表单定义事件参数（支持对象、数组如 `employees[]`、枚举、字段语义描述）与 JSON Schema 源码双向切换；
    - Schema 版本管理与变更记录；
-   - **Event Playground**：一键按 Schema 生成示例报文模拟发送，实时预览命中的订阅者及裁剪后的实际报文。
+   - **Event Playground**：一键按 Schema 生成示例报文模拟发送，实时预览参数校验与命中的订阅者。
 3. **消费者与订阅中心**：
-   - 区分 `AGENT` / `SYSTEM` / `BOT` 管理消费方与密钥；
-   - 配置订阅：选择事件 → 编写并在线试跑 **CEL 过滤表达式** → 配置字段裁剪/脱敏 → 选择 **实时 / Digest 聚合** → 配置投递目标与重试策略（支持开启影子模式）。
+   - 区分 `AGENT` / `SYSTEM` 管理消费方与密钥；
+   - 配置订阅：选择事件 → 配置 **HTTP Webhook** 接收地址与超时 → 编写并在线试跑 **CEL 过滤表达式** → 选择 **实时 / Digest 聚合** → 配置重试策略。
 4. **全链路追踪与重放中心**：
    - 按 `correlationId` 展示跨系统、跨多 Agent 的**事件传播链路树**；
    - 查看每条订阅的投递状态 + **Agent 异步回写结果摘要**；
@@ -378,10 +372,10 @@ export interface EventSinkPlugin {
   - 管理台完成：事件/参数配置、订阅管理、Event Playground 模拟发送、投递轨迹与手动重放；
   - **验收闭环**：EC 员工中心推送「入职 180 天提醒 + 人员列表」→ Aira Agent 订阅接收并回写处理状态。
 - **Phase 2 · 多源插件化 + Agent-Native 增强（2 周）**
-  - 落地 `EventSourcePlugin` 动态表单机制，内置 **飞书长连接（`feishu_ws`）** 与 **Kafka（`kafka_consumer` / `kafka_producer`）** 插件；
-  - 上线 **内置 MCP Server**（`list_event_catalog` / `publish_event` / `query_event_history`）；
-  - 上线 **CEL 条件过滤**、**敏感字段裁剪/脱敏**、**Digest 聚合窗口** 与 **Agent 防死循环保护**。
+  - 落地 `EventSourcePlugin` 动态表单机制，内置 **飞书长连接（`feishu_ws`）** 与 **Kafka 源（`kafka_consumer`）** 插件；
+  - 上线 **内置 MCP Server**（`list_event_catalog` / `publish_event` / `query_event_history` / `report_delivery_result`）；
+  - 上线 **CEL 条件过滤**、**Digest 聚合窗口** 与 **Agent 防死循环保护**。
 - **Phase 3 · 治理与可观测完善（持续演进）**
-  - 跨 Agent 链路树视图、影子订阅与历史批量重放；
-  - RBAC 权限与敏感事件订阅审批流；
-  - 异常死信告警直推飞书运维群。
+  - 跨 Agent 链路树视图与历史批量重放；
+  - RBAC 权限与机密事件订阅审批流；
+  - 异常死信告警通知。

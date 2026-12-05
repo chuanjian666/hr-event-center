@@ -10,19 +10,17 @@
   - 内部业务系统：如 **EC 员工中心**（员工入职 180 天周期管理，在 D1/D30/D90/D180 等阶段触发提醒事件 + 人员列表等结构化参数）；
   - 外部协同平台：如 **飞书**（飞书审批状态变更、人事与组织架构变动事件）；
   - AI Agent 上游：如 **Aira** 等 Agent 在推理分析后产出的派生业务事件（如“试用期跟进待办”）；
-  - 存量消息中间件：如外部已有 **Kafka Topic**（作为可选事件源插件按需桥接，而非系统内部强依赖）；
-  - 可扩展事件源：支持插件化扩展（钉钉、企微、定时任务、数据库变更等）。
+  - 可扩展事件源：基于统一插件接口，后续按需扩展 Kafka、钉钉、企微、定时任务、数据库变更等事件源。
 - **多消费者按需订阅（下游）**：
   - **AI Agent 生态**：如 **Aira HR Agent** 订阅入职提醒后进行智能聚合与上下文补全再推送给 HRBP；未来培训、IT、督办、绩效等 Agent 按需订阅同一事件或派生事件；
-  - **传统业务系统**：薪酬、考勤、权限等系统统一通过 **HTTP Webhook** 接收事件（当前阶段聚焦 HTTP Webhook 单一标准投递通道，MQ 投递与飞书直推暂不实现）。
+  - **传统业务系统**：薪酬、考勤、权限等系统统一通过 **HTTP Webhook** 接收事件（当前阶段聚焦 HTTP Webhook 单一标准投递通道）。
 - **可视化管理后台**：统一配置事件源、事件定义与参数 Schema、订阅规则（CEL 过滤 / 实时或聚合投递）、链路追踪与一键重放。
-- **当前阶段明确暂不做（保持极简）**：下游 MQ（Kafka Producer）投递、飞书机器人直推、字段级数据脱敏/裁剪、以及灰度影子模式（Shadow Mode）；核心插件接口保留扩展能力，后续按需演进。
+- **当前阶段明确暂不做（保持极简）**：Kafka 事件源/投递端、飞书机器人直推、事件敏感等级、字段级数据脱敏/裁剪、以及灰度影子模式（Shadow Mode）；核心插件接口保留扩展能力，后续按需演进。
 
 ### 1.2 核心架构原则（为什么不采用 Novu 或重型 Kafka 底座）
 1. **极简轻量（Zero Heavy Infra）**：
-   - 不强依赖 Kafka、MongoDB、Redis 等多套基础设施；
-   - **1 个应用服务 + 1 个 PostgreSQL** 即可完成事件存储、可靠异步队列（`SKIP LOCKED` / `pg-boss`）、延迟重试、窗口聚合（Digest）与全链路审计；
-   - Kafka 仅作为可选的 **外部事件源插件**，需要桥接公司存量 Topic 时在页面开启即可。
+   - 不依赖 Kafka、MongoDB、Redis 等重型中间件；
+   - **1 个应用服务 + 1 个 PostgreSQL** 即可完成事件存储、可靠异步队列（`SKIP LOCKED` / `pg-boss`）、延迟重试、窗口聚合（Digest）与全链路审计。
 2. **Agent-Native 与传统业务系统并重**：
    - 借鉴 **Novu** 的参数 JSON Schema 强校验与 Digest 聚合理念，以及 **Inngest** 的轻量事件驱动与 Agent 调度思路；
    - 统一通过标准 **HTTP Webhook** 向业务系统与 AI Agent 投递，同时原生内置 **MCP Server**、异步任务回调与防 Agent 死循环保护。
@@ -37,7 +35,6 @@ flowchart LR
         EC["EC 员工中心<br/>(HTTP API)"]
         FS["飞书开放平台<br/>(长连接 WS / Webhook)"]
         AGENT_UP["上游 AI Agent<br/>(MCP Tool / HTTP)"]
-        KF_EXT["外部 Kafka Topic<br/>(可选)"]
     end
 
     subgraph Core["HR Event Center（单体轻量化服务）"]
@@ -45,7 +42,6 @@ flowchart LR
             S_HTTP["HTTP Push API"]
             S_MCP["内置 MCP Server<br/>(publish / catalog / query)"]
             S_FS["Feishu WS Plugin"]
-            S_KF["Kafka Source Plugin (可选)"]
             NORM["CloudEvents 1.0 归一化<br/>Schema 校验 + 幂等 + 防循环检查"]
         end
 
@@ -73,12 +69,10 @@ flowchart LR
     EC --> S_HTTP
     AGENT_UP --> S_MCP
     FS --> S_FS
-    KF_EXT -.可选.-> S_KF
 
     S_HTTP --> NORM
     S_MCP --> NORM
     S_FS --> NORM
-    S_KF --> NORM
 
     NORM --> PG_EVT
     NORM --> PG_Q
@@ -113,8 +107,8 @@ erDiagram
         string id PK
         string code UK "如 ec-core / feishu-hr / agent-aira"
         string name
-        string source_kind "SYSTEM / SAAS / AGENT / MQ"
-        string plugin_type "http_push / feishu_ws / kafka_consumer / mcp"
+        string source_kind "SYSTEM / SAAS / AGENT"
+        string plugin_type "http_push / feishu_ws / mcp"
         jsonb config "加密凭证与连接配置"
         string status "ENABLED / DISABLED"
     }
@@ -289,7 +283,7 @@ sequenceDiagram
 ### 6.1 核心插件接口
 ```typescript
 export interface EventSourcePlugin {
-  readonly type: string;          // 如 "http_push" | "feishu_ws" | "kafka_consumer" | "mcp"
+  readonly type: string;          // 当前内置 "http_push" | "feishu_ws" | "mcp"，后续可扩展 kafka 等
   readonly displayName: string;
   getConfigSchema(): JSONSchema;  // 驱动前端动态渲染配置表单
   testConnection(config: Record<string, unknown>): Promise<{ ok: boolean; message?: string }>;
@@ -311,10 +305,9 @@ export interface EventSinkPlugin {
 | **EventSource** | `http_push` | EC 等内部业务系统 | AppKey / HMAC 鉴权、批量上报、幂等键 |
 | **EventSource** | `mcp` | 上游 AI Agent | 通过内置 MCP `publish_event` 直接发布事件 |
 | **EventSource** | `feishu_ws` | 飞书审批 / 人事变动 | 官方长连接 SDK（免公网域名）、事件类型映射与去重 |
-| **EventSource** | `kafka_consumer` | 存量 Kafka Topic（可选） | 按需启用，JSONPath 提取标准事件体 |
 | **EventSink** | `webhook` | Aira 等 Agent & 业务系统（当前唯一内置） | HMAC 签名、`X-Event-Id`、异步 202、回调 URL、指数退避重试 |
 
-> 注：下游 MQ（`kafka_producer`）与轻量直推通知（`feishu_bot`）投递端当前阶段暂不实现，后续如业务需要可直接实现 `EventSinkPlugin` 插件扩展。
+> 注：Kafka 事件源/投递端与飞书机器人直推当前阶段暂不实现，后续如业务需要可直接实现 `EventSourcePlugin` / `EventSinkPlugin` 插件扩展。
 
 ---
 
@@ -349,7 +342,7 @@ export interface EventSinkPlugin {
 | **轻量异步队列** | **`pg-boss`**（基于 PostgreSQL `SKIP LOCKED`） | **零 Redis / 零 Kafka 依赖**，单库搞定可靠队列、延迟重试、Cron 聚合窗口与死信处理 |
 | **Schema 与过滤** | **`ajv`** + **`@marcbachmann/cel-js`** | 行业标准 JSON Schema 校验 + 零依赖安全 CEL 表达式过滤（无 `eval` 注入风险） |
 | **Agent 协议** | **`@modelcontextprotocol/sdk`** | 官方 MCP TypeScript SDK，与 Fastify 同进程无缝暴露 Streamable HTTP MCP Server |
-| **事件源 SDK** | **`@larksuiteoapi/node-sdk`**（飞书 `WSClient`）、**`kafkajs`**（可选插件） | 飞书官方原生支持长连接；`kafkajs` 纯 JS 无 C++ 编译依赖，Docker 镜像极小 |
+| **事件源 SDK** | **`@larksuiteoapi/node-sdk`**（飞书 `WSClient`） | 飞书官方原生支持长连接（免公网回调域名） |
 | **前端管理台** | **React 18 + Vite + Ant Design 5 + `@rjsf/antd`** | `@rjsf/antd` 直接读取插件的 JSON Schema 自动生成配置表单；管理台交互成熟 |
 
 > **备选说明**：
@@ -372,10 +365,10 @@ export interface EventSinkPlugin {
   - 管理台完成：事件/参数配置、订阅管理、Event Playground 模拟发送、投递轨迹与手动重放；
   - **验收闭环**：EC 员工中心推送「入职 180 天提醒 + 人员列表」→ Aira Agent 订阅接收并回写处理状态。
 - **Phase 2 · 多源插件化 + Agent-Native 增强（2 周）**
-  - 落地 `EventSourcePlugin` 动态表单机制，内置 **飞书长连接（`feishu_ws`）** 与 **Kafka 源（`kafka_consumer`）** 插件；
+  - 落地 `EventSourcePlugin` 动态表单机制，内置 **飞书长连接（`feishu_ws`）** 插件；
   - 上线 **内置 MCP Server**（`list_event_catalog` / `publish_event` / `query_event_history` / `report_delivery_result`）；
   - 上线 **CEL 条件过滤**、**Digest 聚合窗口** 与 **Agent 防死循环保护**。
 - **Phase 3 · 治理与可观测完善（持续演进）**
   - 跨 Agent 链路树视图与历史批量重放；
-  - RBAC 权限与机密事件订阅审批流；
+  - RBAC 权限与订阅审批流；
   - 异常死信告警通知。

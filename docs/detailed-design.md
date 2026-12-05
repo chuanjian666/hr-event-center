@@ -2,7 +2,7 @@
 
 > 配套架构文档：[architecture.md](./architecture.md)  
 > 适用技术栈：TypeScript (Fastify) + PostgreSQL 16 + `pg-boss` + React 18 (AntD) + `@modelcontextprotocol/sdk`  
-> 当前范围聚焦：订阅投递仅实现 **HTTP Webhook**；暂不做 MQ/飞书机器人投递、字段脱敏裁剪及灰度影子模式。
+> 当前范围聚焦：事件源内置 **HTTP Push / 飞书长连接 / MCP**（Kafka 暂不实现）；订阅投递仅实现 **HTTP Webhook**；暂不做事件敏感等级、字段脱敏裁剪及灰度影子模式。
 
 ---
 
@@ -30,7 +30,7 @@ $$ LANGUAGE plpgsql;
 
 -- ============================================================================
 -- 1. 事件源配置表 (event_sources)
--- 涵盖业务系统(EC)、外部协同(飞书)、上游Agent(Aira)、可选MQ(Kafka)
+-- 涵盖业务系统(EC)、外部协同(飞书)、上游Agent(Aira)
 -- ============================================================================
 CREATE TABLE event_sources (
   id                            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -38,10 +38,10 @@ CREATE TABLE event_sources (
   name                          VARCHAR(128) NOT NULL,
   description                   TEXT NOT NULL DEFAULT '',
   source_kind                   VARCHAR(24) NOT NULL
-                                CHECK (source_kind IN ('SYSTEM', 'SAAS', 'AGENT', 'MQ')),
-  plugin_type                   VARCHAR(64) NOT NULL,                 -- http_push / mcp / feishu_ws / kafka_consumer
-  config_public                 JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 非敏感配置（如 topic、订阅事件列表）
-  config_encrypted              TEXT,                                 -- AES-256-GCM 加密后的敏感配置（appSecret/SASL等）
+                                CHECK (source_kind IN ('SYSTEM', 'SAAS', 'AGENT')),
+  plugin_type                   VARCHAR(64) NOT NULL,                 -- http_push / mcp / feishu_ws
+  config_public                 JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 非敏感配置（如订阅事件列表）
+  config_encrypted              TEXT,                                 -- AES-256-GCM 加密后的敏感配置（appSecret等）
   api_key_hash                  VARCHAR(128),                         -- SHA-256 哈希，用于 http_push / mcp 鉴权
   api_key_prefix                VARCHAR(16),                          -- 脱敏展示前缀，如 hrmc_src_a1b2
   inbound_signing_secret_enc    TEXT,                                 -- 可选：入站 Webhook 验签密钥（加密）
@@ -73,8 +73,6 @@ CREATE TABLE event_definitions (
                                 CHECK (validation_mode IN ('STRICT', 'WARN', 'NONE')),
   dedup_window_seconds          INT NOT NULL DEFAULT 86400 CHECK (dedup_window_seconds >= 0),
   max_hops                      INT NOT NULL DEFAULT 5 CHECK (max_hops BETWEEN 1 AND 20),
-  sensitivity_level             VARCHAR(24) NOT NULL DEFAULT 'INTERNAL'
-                                CHECK (sensitivity_level IN ('PUBLIC', 'INTERNAL', 'CONFIDENTIAL')),
   status                        VARCHAR(24) NOT NULL DEFAULT 'ACTIVE'
                                 CHECK (status IN ('DRAFT', 'ACTIVE', 'DEPRECATED')),
   created_by                    VARCHAR(64) NOT NULL DEFAULT 'system',
@@ -448,17 +446,17 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | | `GET /api/v1/plugins/sinks` | 返回所有已注册投递端插件及其 `configSchema` |
 | **事件源管理** | `GET / POST /api/v1/sources` | 查询列表 / 创建事件源（自动签发 `apiKey`，仅创建时明文展示一次） |
 | | `PATCH / DELETE /api/v1/sources/{id}` | 更新配置 / 删除 |
-| | `POST /api/v1/sources/{id}/test` | 调用插件 `testConnection()` 校验飞书凭证/Kafka 连通性 |
-| | `POST /api/v1/sources/{id}/toggle` | 热启用 / 热停用事件源实例（动态启停飞书 WS 或 Kafka 消费组） |
+| | `POST /api/v1/sources/{id}/test` | 调用插件 `testConnection()` 校验飞书凭证连通性 |
+| | `POST /api/v1/sources/{id}/toggle` | 热启用 / 热停用事件源实例（动态启停飞书 WS 长连接） |
 | **事件与 Schema** | `GET / POST /api/v1/events` | 查询事件目录 / 新建事件定义（同时创建 `v1` Schema） |
-| | `GET / PATCH /api/v1/events/{id}` | 查看详情（含历史 Schema 版本）/ 更新校验策略、敏感度、语义说明 |
+| | `GET / PATCH /api/v1/events/{id}` | 查看详情（含历史 Schema 版本）/ 更新校验策略、语义说明 |
 | | `POST /api/v1/events/{id}/schemas` | 发布新版本 JSON Schema（如 `v2`）并切换生效版本 |
 | | `POST /api/v1/events/{id}/playground` | **在线调试**：校验报文、预览命中的订阅列表，可选真实发送 |
 | **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与业务系统，配置 `mcpScopes` 与限流 |
 | | `POST /api/v1/consumers/{id}/rotate-secret` | 轮换 Webhook 签名密钥或 MCP API Key |
 | **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（HTTP Webhook 接收端、CEL 过滤、实时/Digest 聚合与重试策略） |
 | | `POST /api/v1/subscriptions/preview-filter` | 在线输入 CEL 表达式 + 示例 Payload，即时返回过滤布尔结果 |
-| | `POST /api/v1/subscriptions/{id}/approve` | 机密事件订阅审批通过 / 拒绝 |
+| | `POST /api/v1/subscriptions/{id}/approve` | 待审批订阅通过 / 拒绝 |
 | | `POST /api/v1/subscriptions/{id}/pause` / `resume` | 暂停 / 恢复投递 |
 | **追踪与重放** | `GET /api/v1/instances` | 按 `eventType`、`sourceCode`、`subject`、`correlationId`、时间范围分页检索 |
 | | `GET /api/v1/instances/{eventId}/trace` | 返回基于 `correlationId` 的**跨系统/跨多 Agent 传播链路树**与投递/回调明细 |
@@ -481,7 +479,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 
 | Resource URI | MIME Type | 用途 |
 | :--- | :--- | :--- |
-| `hrmc://catalog/events` | `application/json` | 返回所有 `ACTIVE` 事件的摘要目录（`eventType`、`name`、`description`、`category`、`sensitivityLevel`） |
+| `hrmc://catalog/events` | `application/json` | 返回所有 `ACTIVE` 事件的摘要目录（`eventType`、`name`、`description`、`category`） |
 | `hrmc://catalog/events/{eventType}` | `application/json` | 返回指定事件的完整 `jsonSchema` 与 `samplePayload` |
 
 ### 3.3 MCP Tools（5 个核心工具）
@@ -499,7 +497,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
   }
 }
 ```
-- **返回**：匹配的事件列表（含 `eventType`, `name`, `description`, `activeSchemaVersion`, `sensitivityLevel`）。
+- **返回**：匹配的事件列表（含 `eventType`, `name`, `description`, `activeSchemaVersion`）。
 
 #### Tool 2: `get_event_schema`
 - **所需权限**：`catalog:read`
@@ -551,7 +549,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
   }
 }
 ```
-- **安全约束**：结果严格按当前 Agent 已生效的订阅范围与 CEL 过滤条件筛选，不允许跨权限读取未订阅的 `CONFIDENTIAL` 事件。
+- **安全约束**：结果严格按当前 Agent 已生效的订阅范围与 CEL 过滤条件筛选，不允许跨权限读取未订阅的事件。
 
 #### Tool 5: `report_delivery_result`
 - **所需权限**：`delivery:callback`
@@ -587,7 +585,7 @@ hr-message-center/
 │   │   │   ├── db/             # Drizzle schema & migrations
 │   │   │   ├── core/           # 事件校验、防死循环、CEL 过滤、Digest 聚合调度、重试引擎
 │   │   │   ├── plugins/
-│   │   │   │   ├── sources/    # http_push / feishu_ws / kafka_consumer
+│   │   │   │   ├── sources/    # http_push / feishu_ws / mcp（接口保留扩展）
 │   │   │   │   └── sinks/      # webhook（当前唯一内置，接口保留扩展）
 │   │   │   ├── routes/         # 数据面 API & 控制面 API
 │   │   │   └── mcp/            # 内置 MCP Server (Resources + 5 Tools)

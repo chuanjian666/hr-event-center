@@ -4,7 +4,6 @@ import {
   evaluateFilter,
   guardLineage,
   isObject,
-  transformPayload,
   validatePayload,
   type Delivery,
   type DigestConfig,
@@ -60,12 +59,7 @@ export function preview(state: RuntimeState, input: PublishRequest, target?: str
       try {
         if (!evaluateFilter(sub.filterExpr, input.data))
           return { ...base, matched: false, reason: 'CEL 返回 false · ' + sub.filterExpr }
-        return {
-          ...base,
-          matched: true,
-          reason: '路由命中',
-          outbound: transformPayload(input.data, sub.transformRule),
-        }
+        return { ...base, matched: true, reason: '路由命中' }
       } catch (error) {
         return { ...base, matched: false, reason: (error as Error).message }
       }
@@ -126,8 +120,7 @@ export function attempt(delivery: Delivery, now: number, failed = false) {
   })
   delivery.deliveryStatus = failed ? 'DLQ' : 'DELIVERED'
   delivery.lastError = failed ? '下游服务暂不可用（HTTP 503）' : undefined
-  if (!failed && !delivery.isShadow && delivery.consumerCode === 'agent-aira')
-    delivery.callbackStatus = 'PROCESSING'
+  if (!failed && delivery.consumerCode === 'agent-aira') delivery.callbackStatus = 'PROCESSING'
 }
 function finishBatch(state: RuntimeState, delivery: Delivery, now: number) {
   const batch = state.batches.find((b) => b.id === delivery.digestBatchId)!
@@ -169,21 +162,13 @@ function groupKey(data: JsonObject, path: string): string {
   }
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
-function enqueueDigest(
-  state: RuntimeState,
-  event: EventInstance,
-  sub: Subscription,
-  data: JsonObject,
-  shadow: boolean,
-  now: number
-) {
+function enqueueDigest(state: RuntimeState, event: EventInstance, sub: Subscription, now: number) {
   const config = sub.digestConfig!
   const key = groupKey(event.data, config.groupBy)
   const time = event.receivedAt
   let delivery = state.deliveries.find(
     (d) =>
       d.subscriptionId === sub.id &&
-      d.isShadow === shadow &&
       d.deliveryStatus === 'PENDING' &&
       d.digestBatchId &&
       d.deliveredPayloadSnapshot?.groupKey === key
@@ -205,7 +190,6 @@ function enqueueDigest(
       consumerCode: sub.consumerCode,
       deliveryMode: 'DIGEST',
       digestBatchId: batch.id,
-      isShadow: shadow,
       eventIds: [],
       deliveryStatus: 'PENDING',
       callbackStatus: 'NONE',
@@ -229,7 +213,7 @@ function enqueueDigest(
   delivery.eventIds.push(event.id)
   const payload = delivery.deliveredPayloadSnapshot!
   const entries = payload.events as Json[]
-  entries.push({ id: event.id, time: event.occurredAt, data })
+  entries.push({ id: event.id, time: event.occurredAt, data: structuredClone(event.data) })
   payload.count = delivery.eventIds.length
   if (delivery.eventIds.length >= config.maxBatchSize) finishBatch(state, delivery, now)
 }
@@ -237,7 +221,7 @@ export function publish(
   state: RuntimeState,
   input: PublishRequest,
   now: number,
-  replay?: { original: string; target?: string; shadow: boolean }
+  replay?: { original: string; target?: string }
 ): PublishResult {
   tickDue(state, now)
   const def = definitionOf(state, input.eventType)
@@ -297,9 +281,8 @@ export function publish(
       !state.consumers.some((c) => c.code === sub.consumerCode && c.status === 'ACTIVE')
     )
       continue
-    const shadow = !!replay?.shadow || sub.shadowMode
     if (route.matched && sub.deliveryMode === 'DIGEST') {
-      enqueueDigest(state, event, sub, route.outbound!, shadow, now)
+      enqueueDigest(state, event, sub, now)
       continue
     }
     const delivery: Delivery = {
@@ -307,7 +290,6 @@ export function publish(
       subscriptionId: sub.id,
       consumerCode: sub.consumerCode,
       eventIds: [event.id],
-      isShadow: shadow,
       deliveryMode: sub.deliveryMode,
       createdAt: time,
       attempts: [],
@@ -328,7 +310,7 @@ export function publish(
         correlationid: event.correlationId,
         causationid: event.causationId ?? null,
         hopcount: event.hopCount,
-        data: route.outbound!,
+        data: structuredClone(event.data),
       }
       attempt(delivery, now)
     } else delivery.lastError = route.reason

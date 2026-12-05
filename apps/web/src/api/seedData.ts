@@ -1,5 +1,4 @@
 import {
-  fieldSemantics,
   object,
   scopes,
   type Consumer,
@@ -17,17 +16,10 @@ export const eventTypes = {
   org: 'feishu.hr.employee.changed',
   followup: 'aira.probation.followup.created',
 }
-export const followupCopy = {
-  name: '试用期跟进待办',
-  description: 'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',
-  reason: '入职满 90 天转正面谈待安排',
-  subscription: '试用期面谈跟进',
-}
-const str = (description: string, pii = false): Schema => ({
+const str = (description: string): Schema => ({
   type: 'string',
   minLength: 1,
   description,
-  ...(pii ? { 'x-pii': true } : {}),
 })
 const date: Schema = { type: 'string', format: 'date', description: '业务日期' }
 export const defaultRetry = { maxAttempts: 3, initialDelaySec: 10, backoffMultiplier: 3, timeoutMs: 8000 }
@@ -112,7 +104,6 @@ export function seedConfiguration(now: number): RuntimeState {
         {
           version: 'v1',
           jsonSchema,
-          fieldSemantics: fieldSemantics(jsonSchema),
           samplePayload,
           createdAt: time,
           changelog: '首次发布业务参数',
@@ -136,11 +127,11 @@ export function seedConfiguration(now: number): RuntimeState {
         items: object(
           {
             empId: str('员工编号'),
-            name: str('员工姓名', true),
+            name: str('员工姓名'),
             departmentName: str('所属部门'),
             hireDate: date,
-            hrbpId: str('负责 HRBP', true),
-            email: { ...str('工作邮箱', true), format: 'email' },
+            hrbpId: str('负责 HRBP'),
+            email: { ...str('工作邮箱'), format: 'email' },
           },
           ['empId', 'name', 'departmentName', 'hrbpId']
         ),
@@ -151,7 +142,6 @@ export function seedConfiguration(now: number): RuntimeState {
   const latest = structuredClone(ec.versions[0])
   latest.version = 'v2'
   latest.jsonSchema.properties!.batchCode = str('可选的入职批次编号')
-  latest.fieldSemantics = fieldSemantics(latest.jsonSchema)
   latest.changelog = '新增可选入职批次编号 batchCode'
   ec.versions.push(latest)
   ec.activeSchemaVersion = 'v2'
@@ -165,7 +155,7 @@ export function seedConfiguration(now: number): RuntimeState {
       'feishu-hr',
       object({
         instanceId: str('审批实例'),
-        applicant: str('申请人', true),
+        applicant: str('申请人'),
         status: { ...str('审批状态'), enum: ['PENDING', 'APPROVED', 'REJECTED'] },
       }),
       { instanceId: 'APP-260812', applicant: '周晴', status: 'APPROVED' },
@@ -188,17 +178,17 @@ export function seedConfiguration(now: number): RuntimeState {
     ),
     definition(
       eventTypes.followup,
-      followupCopy.name,
+      '试用期跟进待办',
       'agent_derived',
-      followupCopy.description,
+      'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',
       'agent-aira',
       object({
         empId: str('员工编号'),
         riskLevel: { ...str('跟进紧急程度'), enum: ['LOW', 'MEDIUM', 'HIGH'] },
         reason: str('跟进原因'),
-        hrbpId: str('负责 HRBP', true),
+        hrbpId: str('负责 HRBP'),
       }),
-      { empId: 'E100234', riskLevel: 'MEDIUM', reason: followupCopy.reason, hrbpId: 'BP021' },
+      { empId: 'E100234', riskLevel: 'MEDIUM', reason: '入职满 90 天转正面谈待安排', hrbpId: 'BP021' },
       'CONFIDENTIAL'
     ),
   ]
@@ -238,10 +228,8 @@ export function seedConfiguration(now: number): RuntimeState {
       sinkType: 'webhook',
       sinkConfig: { url: 'https://' + consumerCode + '.example.test/events', method: 'POST' },
       filterExpr: '',
-      transformRule: { mode: 'NONE' },
       deliveryMode: 'REALTIME',
       retryPolicy: { ...defaultRetry },
-      shadowMode: false,
       status: 'ACTIVE',
       ...overrides,
     }
@@ -277,22 +265,15 @@ export function seedConfiguration(now: number): RuntimeState {
       subscription('sub-aira', '入职里程碑分析', 'agent-aira', eventTypes.ec),
       subscription('sub-it', '首日设备准备', 'agent-it', eventTypes.ec, {
         filterExpr: "data.milestone == 'DAY_1'",
-        transformRule: { mode: 'REDACT', redactFields: ['employees[].hrbpId', 'employees[].email'] },
       }),
-      subscription('sub-care', followupCopy.subscription, 'agent-care', eventTypes.followup, {
-        transformRule: { mode: 'REDACT', redactFields: ['hrbpId'] },
-      }),
+      subscription('sub-care', '试用期面谈跟进', 'agent-care', eventTypes.followup),
       subscription('sub-payroll', '部门薪酬异动汇总', 'sys-payroll', eventTypes.org, {
-        sinkType: 'kafka_producer',
-        sinkConfig: { brokers: ['payroll.example.test:9092'], topic: 'hr.payroll' },
         deliveryMode: 'DIGEST',
         digestConfig: { ...defaultDigest },
       }),
-      subscription('sub-approval', '审批跟进试运行', 'agent-care', eventTypes.approval, {
+      subscription('sub-approval', '审批跟进', 'agent-care', eventTypes.approval, {
         status: 'PENDING_APPROVAL',
-        shadowMode: true,
-        sinkType: 'feishu_bot',
-        sinkConfig: { webhookUrl: 'https://bot.example.test/hr' },
+        sinkConfig: { url: 'https://agent-care.example.test/approvals', method: 'POST' },
       }),
     ],
     instances: [],

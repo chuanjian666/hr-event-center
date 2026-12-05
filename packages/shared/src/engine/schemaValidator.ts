@@ -6,7 +6,6 @@ import { DomainError } from '../types'
 
 function configure<T extends Ajv | Ajv2020>(engine: T): T {
   addFormats(engine)
-  engine.addKeyword({ keyword: 'x-pii', schemaType: 'boolean' })
   for (const format of ['password', 'secret']) engine.addFormat(format, true)
   return engine
 }

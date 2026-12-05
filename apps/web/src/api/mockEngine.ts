@@ -4,12 +4,10 @@ import {
   configDefaults,
   DomainError,
   evaluateFilter,
-  fieldSemantics,
   isObject,
   parseFilter,
   sinkPlugins,
   sourcePlugins,
-  transformPayload,
   validatePayload,
   type BatchPublishResult,
   type Consumer,
@@ -21,13 +19,12 @@ import {
   type Schema,
   type Subscription,
   type ToolName,
-  type TransformRule,
 } from '@hrmc/shared'
-import { eventTypes, followupCopy, seedConfiguration } from './seedData'
+import { eventTypes, seedConfiguration } from './seedData'
 import { attempt, definitionOf, id, preview, publish, requireItem, tickDue, windowEnd } from './routing'
 import { invokeTool } from './mcp'
 
-export const STORAGE_KEY = 'hrmc.phase1.v1'
+export const STORAGE_KEY = 'hrmc.phase1.v2'
 export type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 export function seedState(now: number): RuntimeState {
   const state = seedConfiguration(now)
@@ -71,7 +68,8 @@ function cleanConfig(schema: Schema, config: JsonObject): JsonObject {
     if (!Object.hasOwn(data, key)) continue
     const optional = !schema.required?.includes(key)
     const value = data[key]
-    if (optional && (value === undefined || value === '')) {
+    const clearedNumber = value === null && (field.type === 'number' || field.type === 'integer')
+    if (optional && (value === undefined || value === '' || clearedNumber)) {
       delete data[key]
     } else if (field.type === 'object' && isObject(value)) {
       const nested = cleanConfig(field, value)
@@ -104,28 +102,6 @@ function replace<T extends { id: string }>(rows: T[], item: T) {
   if (index < 0) rows.unshift(item)
   else rows[index] = item
 }
-// Keep existing local subscriptions and trace IDs usable after the demo event rename.
-function upgradeFollowup(state: RuntimeState) {
-  const legacy = 'aira.onboarding.risk.detected'
-  const def = state.definitions.find((d) => d.eventType === legacy)
-  if (!def || state.definitions.some((d) => d.eventType === eventTypes.followup)) return state
-  def.eventType = eventTypes.followup
-  if (def.name === '入职风险预警') def.name = followupCopy.name
-  if (def.description === 'Aira 分析入职里程碑后派生风险事件，由关怀 Agent 跟进。')
-    def.description = followupCopy.description
-  for (const version of def.versions) {
-    if (version.samplePayload.reason === '转正面谈尚未完成')
-      version.samplePayload.reason = followupCopy.reason
-  }
-  for (const sub of state.subscriptions.filter((s) => s.eventType === legacy)) {
-    sub.eventType = def.eventType
-    if (sub.name === '入职风险关怀') sub.name = followupCopy.subscription
-  }
-  for (const event of state.instances) {
-    if (event.eventType === legacy) event.eventType = def.eventType
-  }
-  return state
-}
 function readSnapshot(raw: string | null | undefined): RuntimeState | undefined {
   if (!raw) return undefined
   try {
@@ -141,7 +117,7 @@ function readSnapshot(raw: string | null | undefined): RuntimeState | undefined 
       'auditLogs',
     ]
     if (isObject(state) && collections.every((key) => Array.isArray(state[key])))
-      return upgradeFollowup(state as unknown as RuntimeState)
+      return state as unknown as RuntimeState
   } catch {
     /* A truncated local snapshot can be restored from the demo seed. */
   }
@@ -261,8 +237,8 @@ export class MockEngine {
       )
     throw new DomainError('NOT_FOUND', 'MCP 资源不存在')
   }
-  previewFilter(expr: string, rule: TransformRule, data: JsonObject) {
-    return { matched: evaluateFilter(expr, data), outbound: transformPayload(data, rule) }
+  previewFilter(expr: string, data: JsonObject) {
+    return { matched: evaluateFilter(expr, data) }
   }
   saveSource(input: EventSource) {
     return this.change((s) => {
@@ -377,7 +353,6 @@ export class MockEngine {
             version: 'v1',
             jsonSchema: schema,
             samplePayload: {},
-            fieldSemantics: {},
             createdAt: new Date(this.clock()).toISOString(),
             changelog: '初始版本',
           },
@@ -397,7 +372,6 @@ export class MockEngine {
         jsonSchema,
         samplePayload,
         changelog,
-        fieldSemantics: fieldSemantics(jsonSchema),
         createdAt: new Date(this.clock()).toISOString(),
       })
       def.activeSchemaVersion = version
@@ -412,7 +386,6 @@ export class MockEngine {
         '消费者不存在'
       )
       parseFilter(input.filterExpr)
-      transformPayload(activeVersion(def).samplePayload, input.transformRule)
       if (input.deliveryMode === 'DIGEST') {
         const config = input.digestConfig
         if (!config || config.maxBatchSize < 1 || config.intervalSeconds < 1)
@@ -461,7 +434,7 @@ export class MockEngine {
       return new Set(ids).size
     })
   }
-  replay(ids: string[], shadow: boolean, target?: string) {
+  replay(ids: string[], target?: string) {
     return this.change((s) =>
       [...new Set(ids)].map((key) => {
         const event = requireItem(
@@ -485,7 +458,7 @@ export class MockEngine {
             occurredAt: event.occurredAt,
           },
           this.clock(),
-          { original: event.id, target, shadow }
+          { original: event.id, target }
         )
       })
     )

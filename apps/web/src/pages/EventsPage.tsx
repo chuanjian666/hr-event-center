@@ -44,7 +44,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
   const [subject, setSubject] = useState('emp:E100234')
   const [key, setKey] = useState('')
   const [parent, setParent] = useState('')
-  const [result, setResult] = useState<Preview & { inputData: JsonObject }>()
+  const [result, setResult] = useState<Preview>()
   const [sent, setSent] = useState<PublishResult>()
   const [error, setError] = useState('')
   const act = useAction()
@@ -65,7 +65,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
         idempotencyKey: key.trim() || undefined,
         causationId: parent.trim() || undefined,
       }
-      setResult({ ...(await apiClient.dryRun(input)), inputData: input.data })
+      setResult(await apiClient.dryRun(input))
       if (send) setSent(await apiClient.publishEvent(input))
     } catch (e) {
       setError(errorText(e))
@@ -167,13 +167,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
             <div className="preview-route" key={r.subscriptionId}>
               <strong>{subscriptions.find((s) => s.id === r.subscriptionId)?.name}</strong>{' '}
               <span className="mono">{r.consumerCode}</span>
-              <p>{r.reason}</p>
-              {r.matched && (
-                <div className="form-pair">
-                  <JsonCodeBlock title="原始数据" value={result.inputData} />
-                  <JsonCodeBlock title="变换后出站数据" value={r.outbound} />
-                </div>
-              )}
+              <p>{r.matched ? r.reason : '未命中 · ' + r.reason}</p>
             </div>
           ))}
         </>

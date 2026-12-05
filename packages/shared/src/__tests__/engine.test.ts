@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  evaluateFilter,
-  guardLineage,
-  transformPayload,
-  validatePayload,
-  type EventInstance,
-  type Schema,
-} from '../index'
+import { evaluateFilter, guardLineage, sinkPlugins, validatePayload, type EventInstance, type Schema } from '../index'
 
 const schema: Schema = {
   type: 'object',
@@ -18,6 +11,7 @@ describe('event contracts', () => {
     expect(validatePayload(schema, { date: '2026-12-05' }, 'STRICT').status).toBe('VALID')
     expect(validatePayload(schema, { date: 'bad' }, 'STRICT')).toMatchObject({
       allowed: false,
+      status: 'INVALID',
       errors: [{ path: '/date', keyword: 'format' }],
     })
     expect(validatePayload(schema, {}, 'WARN')).toMatchObject({
@@ -68,36 +62,14 @@ describe('safe CEL subset', () => {
     expect(() => evaluateFilter(expr, data)).toThrow(/CEL/)
   })
 })
-describe('outbound field rules', () => {
-  const data = {
-    employees: [
-      { name: '林悦', email: 'a@example.test', hrbpId: 'BP1', meta: { dept: 'IT', floor: 2 } },
-      { name: '宋一', email: 'b@example.test', hrbpId: 'BP2', meta: { dept: 'HR', floor: 3 } },
-    ],
-    tag: 'new',
-  }
-  it('merges allowlisted array fields without disclosing their siblings', () => {
-    expect(
-      transformPayload(data, { mode: 'ALLOWLIST', includeFields: ['employees[].name', 'employees[].meta.dept'] })
-    ).toEqual({
-      employees: [
-        { name: '林悦', meta: { dept: 'IT' } },
-        { name: '宋一', meta: { dept: 'HR' } },
-      ],
-    })
-    expect(transformPayload(data, { mode: 'ALLOWLIST', includeFields: [] })).toEqual({})
-  })
-  it('redacts all matching items while preserving the input', () => {
-    const result = transformPayload(data, {
-      mode: 'REDACT',
-      redactFields: ['employees[].email', 'employees[].hrbpId'],
-    })
-    expect(result).toEqual({
-      ...data,
-      employees: data.employees.map((item) => ({ ...item, email: '***', hrbpId: '***' })),
-    })
-    expect(data.employees[0].hrbpId).toBe('BP1')
-    expect(() => transformPayload(data, { mode: 'ALLOWLIST', includeFields: ['__proto__.x'] })).toThrow()
+describe('subscription sink registry', () => {
+  it('exposes only HTTP Webhook and validates an optional timeout', () => {
+    expect(Object.keys(sinkPlugins)).toEqual(['webhook'])
+    const config = { url: 'https://agent.example.test/events', method: 'POST' }
+    const schema = sinkPlugins.webhook.configSchema
+    expect(validatePayload(schema, config, 'STRICT').allowed).toBe(true)
+    expect(validatePayload(schema, { ...config, timeout: 2500 }, 'STRICT').allowed).toBe(true)
+    expect(validatePayload(schema, { ...config, timeout: 99 }, 'STRICT').allowed).toBe(false)
   })
 })
 describe('causal guard', () => {
@@ -120,13 +92,15 @@ describe('causal guard', () => {
   it('inherits correlation and increments hop count', () =>
     expect(guardLineage([root, child], next, () => 'new')).toEqual({ correlationId: 'chain', hopCount: 2 }))
   it('rejects overflow, repeated ancestor, unknown parent and mismatched correlation', () => {
-    for (const change of [
-      { maxHops: 1 },
-      { eventType: 'ec.reminder', sourceCode: 'ec' },
-      { causationId: 'absent' },
-      { correlationId: 'other' },
-    ]) {
-      expect(() => guardLineage([root, child], { ...next, ...change }, () => 'new')).toThrow()
+    for (const [change, code] of [
+      [{ maxHops: 1 }, 'LOOP_DETECTED'],
+      [{ eventType: 'ec.reminder', sourceCode: 'ec' }, 'LOOP_DETECTED'],
+      [{ causationId: 'absent' }, 'PARENT_NOT_FOUND'],
+      [{ correlationId: 'other' }, 'INVALID_LINEAGE'],
+    ] as const) {
+      expect(() => guardLineage([root, child], { ...next, ...change }, () => 'new')).toThrow(
+        expect.objectContaining({ code })
+      )
     }
   })
 })

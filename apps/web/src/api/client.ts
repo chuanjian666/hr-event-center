@@ -31,9 +31,9 @@ export const apiClient: ApiClient = {
   saveConsumer: (input) => run(() => engine.saveConsumer(input)),
   saveSubscription: (input) => run(() => engine.saveSubscription(input)),
   transitionSubscription: (...args) => run(() => engine.transitionSubscription(...args)),
-  previewFilter: (...args) => run(() => engine.previewFilter(...args)),
+  previewFilter: (expr, data) => run(() => engine.previewFilter(expr, data)),
   retry: (ids) => run(() => engine.retry(ids)),
-  replay: (...args) => run(() => engine.replay(...args)),
+  replay: (ids, target) => run(() => engine.replay(ids, target)),
   callTool: (...args) => run(() => engine.callTool(...args)),
 }
 export function useRuntime() {

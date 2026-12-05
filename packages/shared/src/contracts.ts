@@ -12,7 +12,6 @@ import type {
   Schema,
   Subscription,
   ToolName,
-  TransformRule,
 } from './types'
 
 export type DefinitionInput = Pick<
@@ -58,14 +57,10 @@ export interface ApiClient {
   saveConsumer(input: Consumer): Promise<void>
   saveSubscription(input: Subscription): Promise<void>
   transitionSubscription(id: string, action: SubscriptionAction): Promise<void>
-  previewFilter(
-    expr: string,
-    rule: TransformRule,
-    sample: JsonObject
-  ): Promise<{ matched: boolean; outbound: JsonObject }>
+  previewFilter(expr: string, data: JsonObject): Promise<{ matched: boolean }>
   getTrace(eventId: string): Promise<TraceResponse>
   retry(ids: string[]): Promise<number>
-  replay(ids: string[], shadow: boolean, target?: string): Promise<PublishResult[]>
+  replay(ids: string[], target?: string): Promise<PublishResult[]>
   callTool(actor: string, tool: ToolName, args: JsonObject): Promise<unknown>
   readResource(actor: string, uri: string): Promise<unknown>
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, App, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Switch, Tabs } from 'antd'
+import { Alert, App, Button, Checkbox, Drawer, Form, Input, InputNumber, Select, Space, Tabs } from 'antd'
 import { ApartmentOutlined, FilterOutlined, PlusOutlined, TeamOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -8,14 +8,11 @@ import {
   scopes,
   sinkPlugins,
   type Consumer,
-  type JsonObject,
-  type SinkPlugin,
   type Subscription,
 } from '@hrmc/shared'
 import { apiClient, useRuntime } from '../api/client'
 import { defaultDigest, defaultRetry } from '../api/seedData'
 import { OneTimeKey } from '../components/OneTimeKey'
-import { JsonCodeBlock } from '../components/JsonCodeBlock'
 import { SchemaConfigForm } from '../components/SchemaConfigForm'
 import { StatusBadge } from '../components/StatusBadge'
 import {
@@ -88,7 +85,7 @@ function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
         </Form.Item>
         <div className="form-pair">
           <Form.Item name="consumerType" label="类型" rules={required}>
-            <Select options={opts(['AGENT', 'SYSTEM', 'BOT'])} />
+            <Select options={opts(['AGENT', 'SYSTEM'])} />
           </Form.Item>
           <Form.Item name="status" label="状态">
             <Select options={opts(['ACTIVE', 'SUSPENDED'])} />
@@ -110,56 +107,30 @@ function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
     </Drawer>
   )
 }
-function normalizeTransformRule(rule: Subscription['transformRule']): Subscription['transformRule'] {
-  switch (rule.mode) {
-    case 'ALLOWLIST':
-      return { mode: rule.mode, includeFields: rule.includeFields ?? [] }
-    case 'REDACT':
-      return { mode: rule.mode, redactFields: rule.redactFields ?? [] }
-    case 'NONE':
-      return { mode: rule.mode }
-  }
-}
-
 function SubscriptionForm({ item, close }: { item?: Subscription; close: () => void }) {
   const s = useRuntime()
   const [form] = Form.useForm<Subscription>()
   const act = useAction()
-  const [preview, setPreview] = useState<JsonObject>()
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>()
-  const sink: SinkPlugin = Form.useWatch('sinkType', form) ?? item?.sinkType ?? 'webhook'
-  const mode = Form.useWatch(['transformRule', 'mode'], form)
   const delivery = Form.useWatch('deliveryMode', form)
   const windowType = Form.useWatch(['digestConfig', 'windowType'], form)
   const eventType = Form.useWatch('eventType', form) ?? item?.eventType ?? s.definitions[0].eventType
   const def = s.definitions.find((d) => d.eventType === eventType)!
-  function clear() {
-    setFeedback(undefined)
-    setPreview(undefined)
-  }
   const defaults: Partial<Subscription> = {
     consumerCode: s.consumers[0].code,
     eventType: s.definitions[0].eventType,
     sinkType: 'webhook',
     sinkConfig: configDefaults(sinkPlugins.webhook.configSchema),
     filterExpr: '',
-    transformRule: { mode: 'NONE' },
     deliveryMode: 'REALTIME',
     digestConfig: defaultDigest,
     retryPolicy: defaultRetry,
-    shadowMode: false,
   }
-  async function trial(outbound: boolean) {
-    const values = form.getFieldsValue(true)
-    clear()
+  async function trial() {
+    const expr = form.getFieldValue('filterExpr') ?? ''
     try {
-      const result = await apiClient.previewFilter(
-        outbound ? '' : (values.filterExpr ?? ''),
-        outbound ? normalizeTransformRule(values.transformRule) : { mode: 'NONE' },
-        activeVersion(def).samplePayload
-      )
-      if (outbound) setPreview(result.outbound)
-      else setFeedback({ ok: true, text: 'CEL 结果 · ' + result.matched })
+      const { matched } = await apiClient.previewFilter(expr, activeVersion(def).samplePayload)
+      setFeedback({ ok: true, text: 'CEL 结果 · ' + matched })
     } catch (error) {
       setFeedback({ ok: false, text: errorText(error) })
     }
@@ -180,13 +151,12 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
         layout="vertical"
         form={form}
         initialValues={{ ...defaults, ...item }}
-        onValuesChange={clear}
+        onValuesChange={() => setFeedback(undefined)}
         onFinish={() =>
           act(async () => {
             const values = form.getFieldsValue(true)
             await apiClient.saveSubscription({
               ...values,
-              transformRule: normalizeTransformRule(values.transformRule),
               id: item?.id ?? '',
               filterExpr: values.filterExpr ?? '',
               status: item?.status ?? 'ACTIVE',
@@ -216,42 +186,18 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
         {def.sensitivityLevel === 'CONFIDENTIAL' && (
           <Alert type="warning" showIcon message="机密事件订阅保存后进入待审批状态。" />
         )}
-        <Form.Item name="sinkType" label="投递端插件" rules={required}>
-          <Select
-            options={opts(Object.keys(sinkPlugins))}
-            onChange={(v: SinkPlugin) =>
-              form.setFieldValue('sinkConfig', configDefaults(sinkPlugins[v].configSchema))
-            }
-          />
+        <Form.Item name="sinkType" label="投递端插件">
+          <Select disabled options={[{ value: 'webhook', label: sinkPlugins.webhook.name }]} />
         </Form.Item>
-        <SchemaConfigForm key={sink} schema={sinkPlugins[sink].configSchema} path={['sinkConfig']} />
-        <h3>过滤与字段保护</h3>
+        <SchemaConfigForm schema={sinkPlugins.webhook.configSchema} path={['sinkConfig']} />
+        <h3>条件过滤</h3>
         <Form.Item name="filterExpr" label="CEL 过滤规则">
           <Input.TextArea className="json-input" rows={2} placeholder="data.milestone == 'DAY_1'" />
         </Form.Item>
-        <Button icon={<FilterOutlined />} onClick={() => void trial(false)}>
+        <Button icon={<FilterOutlined />} onClick={() => void trial()}>
           用事件示例试跑
         </Button>
         {feedback && <Alert type={feedback.ok ? 'info' : 'error'} message={feedback.text} showIcon />}
-        <Form.Item name={['transformRule', 'mode']} label="出站字段策略" rules={required}>
-          <Select options={opts(['NONE', 'ALLOWLIST', 'REDACT'])} />
-        </Form.Item>
-        {mode && mode !== 'NONE' && (
-          <Form.Item
-            name={['transformRule', mode === 'ALLOWLIST' ? 'includeFields' : 'redactFields']}
-            label={mode === 'ALLOWLIST' ? '白名单保留字段' : '掩码脱敏字段'}
-            rules={required}
-          >
-            <Select
-              mode="tags"
-              tokenSeparators={[',']}
-              placeholder="employees[].hrbpId"
-              options={opts(Object.keys(activeVersion(def).fieldSemantics))}
-            />
-          </Form.Item>
-        )}
-        <Button onClick={() => void trial(true)}>预览出站报文</Button>
-        {preview && <JsonCodeBlock title="出站参数预览" value={preview} />}
         <h3>投递与重试</h3>
         <Form.Item name="deliveryMode" label="投递模式" rules={required}>
           <Select options={opts(['REALTIME', 'DIGEST'])} />
@@ -294,9 +240,6 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
             </Form.Item>
           ))}
         </div>
-        <Form.Item name="shadowMode" valuePropName="checked" label="Shadow 影子模式">
-          <Switch />
-        </Form.Item>
       </Form>
     </Drawer>
   )
@@ -341,7 +284,7 @@ export function SubscriptionsPage() {
               <Section title="消费者与 Agent">
                 <DataTable
                   rows={s.consumers}
-                  filter={{ label: '全部类型', values: ['AGENT', 'SYSTEM', 'BOT'], get: (c) => c.consumerType }}
+                  filter={{ label: '全部类型', values: ['AGENT', 'SYSTEM'], get: (c) => c.consumerType }}
                   columns={[
                     { title: '消费者', render: (_, c) => <Label name={c.name} code={c.code} /> },
                     { title: '类型', render: (_, c) => <StatusBadge value={c.consumerType} /> },
@@ -411,16 +354,8 @@ export function SubscriptionsPage() {
                         </div>
                       ),
                     },
-                    { title: '投递端', dataIndex: 'sinkType' },
-                    {
-                      title: '投递模式',
-                      render: (_, r) => (
-                        <Space>
-                          <StatusBadge value={r.deliveryMode} />
-                          {r.shadowMode && <StatusBadge value="SHADOW" />}
-                        </Space>
-                      ),
-                    },
+                    { title: '投递端', render: (_, r) => sinkPlugins[r.sinkType].name },
+                    { title: '投递模式', render: (_, r) => <StatusBadge value={r.deliveryMode} /> },
                     { title: '状态', render: (_, r) => <StatusBadge value={r.status} /> },
                     {
                       title: '操作',

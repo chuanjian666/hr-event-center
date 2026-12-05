@@ -16,11 +16,10 @@ export interface Schema {
   minItems?: number
   minLength?: number
   default?: Json
-  'x-pii'?: boolean
   [keyword: string]: unknown
 }
 export type SourcePlugin = 'http_push' | 'feishu_ws' | 'kafka_consumer' | 'mcp'
-export type SinkPlugin = 'webhook' | 'feishu_bot' | 'kafka_producer'
+export type SinkPlugin = 'webhook'
 export interface EventSource {
   id: string
   code: string
@@ -36,7 +35,6 @@ export type ValidationMode = 'STRICT' | 'WARN' | 'NONE'
 export interface SchemaVersion {
   version: string
   jsonSchema: Schema
-  fieldSemantics: Record<string, { pii: boolean; description?: string }>
   samplePayload: JsonObject
   createdAt: string
   changelog: string
@@ -62,7 +60,7 @@ export interface Consumer {
   id: string
   code: string
   name: string
-  consumerType: 'AGENT' | 'SYSTEM' | 'BOT'
+  consumerType: 'AGENT' | 'SYSTEM'
   ownerName: string
   ownerContact: string
   rateLimitPerMin: number
@@ -70,11 +68,6 @@ export interface Consumer {
   status: 'ACTIVE' | 'SUSPENDED'
   mcpKeyPrefix: string
   signingSecretPrefix: string
-}
-export interface TransformRule {
-  mode: 'NONE' | 'ALLOWLIST' | 'REDACT'
-  includeFields?: string[]
-  redactFields?: string[]
 }
 export interface DigestConfig {
   windowType: 'INTERVAL' | 'CRON'
@@ -91,11 +84,9 @@ export interface Subscription {
   sinkType: SinkPlugin
   sinkConfig: JsonObject
   filterExpr: string
-  transformRule: TransformRule
   deliveryMode: 'REALTIME' | 'DIGEST'
   digestConfig?: DigestConfig
   retryPolicy: { maxAttempts: number; initialDelaySec: number; timeoutMs: number; backoffMultiplier: number }
-  shadowMode: boolean
   status: 'ACTIVE' | 'PAUSED' | 'PENDING_APPROVAL' | 'REJECTED'
 }
 export interface ValidationIssue {
@@ -154,7 +145,6 @@ export interface Delivery {
   eventIds: string[]
   digestBatchId?: string
   deliveryMode: Subscription['deliveryMode']
-  isShadow: boolean
   deliveryStatus: 'PENDING' | 'FILTERED_OUT' | 'DELIVERED' | 'RETRYING' | 'FAILED' | 'DLQ'
   callbackStatus: CallbackStatus
   callbackSummary?: JsonObject
@@ -203,7 +193,6 @@ export interface RoutePreview {
   consumerCode: string
   matched: boolean
   reason: string
-  outbound?: JsonObject
 }
 export interface Preview {
   validation: ValidationResult

@@ -52,7 +52,7 @@ export const sourcePlugins: Record<SourcePlugin, PluginDescriptor> = {
 }
 export const sinkPlugins: Record<SinkPlugin, PluginDescriptor> = {
   webhook: {
-    name: 'Webhook',
+    name: 'HTTP Webhook',
     configSchema: object(
       {
         url: text('接收地址', { format: 'uri' }),
@@ -61,20 +61,6 @@ export const sinkPlugins: Record<SinkPlugin, PluginDescriptor> = {
       },
       ['url', 'method']
     ),
-  },
-  feishu_bot: {
-    name: '飞书机器人',
-    configSchema: object(
-      {
-        webhookUrl: text('Webhook 地址', { format: 'uri' }),
-        secret: text('签名密钥', { format: 'secret' }),
-      },
-      ['webhookUrl']
-    ),
-  },
-  kafka_producer: {
-    name: 'Kafka Producer',
-    configSchema: object({ brokers: tags('Broker 地址'), topic: text('Topic') }),
   },
 }
 export function configDefaults(schema: Schema): JsonObject {

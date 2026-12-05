@@ -9,7 +9,6 @@ interface Field {
   type: string
   description: string
   required: boolean
-  pii: boolean
   choices: string[]
 }
 function flatten(node: Schema, prefix = ''): Field[] {
@@ -20,7 +19,6 @@ function flatten(node: Schema, prefix = ''): Field[] {
       type: field.enum ? 'enum' : (field.type ?? 'string'),
       description: field.description ?? '',
       required: !!node.required?.includes(name),
-      pii: !!field['x-pii'],
       choices: field.enum?.map(String) ?? [],
     }
     return [row, ...flatten(field.items ?? field, id + (field.items ? '[].' : '.'))]
@@ -85,9 +83,7 @@ export function VisualSchemaEditor({
   }
   function start(row?: Field) {
     form.resetFields()
-    form.setFieldsValue(
-      row ?? { id: '', type: 'string', required: false, pii: false, description: '', choices: [] }
-    )
+    form.setFieldsValue(row ?? { id: '', type: 'string', required: false, description: '', choices: [] })
     setEditing(row ?? 'new')
   }
   function save(row: Field) {
@@ -111,7 +107,6 @@ export function VisualSchemaEditor({
       if (row.type === 'object') node.properties ??= {}
       if (row.type === 'enum') node.enum = row.choices
       node.description = row.description
-      node['x-pii'] = !!row.pii
       parent.properties![name] = node
       if (row.required) parent.required = [...(parent.required ?? []), name]
       compileSchema(next)
@@ -150,7 +145,6 @@ export function VisualSchemaEditor({
                     { title: '字段路径', dataIndex: 'id', className: 'mono' },
                     { title: '类型', dataIndex: 'type' },
                     { title: '必填', render: (_, r) => (r.required ? '是' : '否') },
-                    { title: 'PII', render: (_, r) => (r.pii ? '敏感' : '—') },
                     { title: '业务说明', dataIndex: 'description' },
                     {
                       title: '操作',
@@ -260,14 +254,9 @@ export function VisualSchemaEditor({
           <Form.Item label="业务说明" name="description">
             <Input />
           </Form.Item>
-          <Space>
-            <Form.Item name="required" valuePropName="checked">
-              <Checkbox>必填</Checkbox>
-            </Form.Item>
-            <Form.Item name="pii" valuePropName="checked">
-              <Checkbox>PII 敏感字段</Checkbox>
-            </Form.Item>
-          </Space>
+          <Form.Item name="required" valuePropName="checked">
+            <Checkbox>必填</Checkbox>
+          </Form.Item>
         </Form>
       </Modal>
     </>

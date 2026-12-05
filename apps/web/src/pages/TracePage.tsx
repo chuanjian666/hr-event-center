@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Checkbox, Collapse, Drawer, Empty, Modal, Select, Space, Tabs, Timeline, Tree } from 'antd'
+import { Alert, Button, Collapse, Drawer, Empty, Modal, Select, Space, Tabs, Timeline, Tree } from 'antd'
 import type { TreeProps } from 'antd'
 type DataNode = NonNullable<TreeProps['treeData']>[number]
 import { BranchesOutlined, ClockCircleOutlined, HistoryOutlined, WarningOutlined } from '@ant-design/icons'
@@ -16,7 +16,6 @@ function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
     <div className="delivery-detail">
       <div className="inline-bar">
         <StatusBadge value={d.deliveryMode} />
-        {d.isShadow && <StatusBadge value="SHADOW" />}
         <span>Agent 回调</span>
         <StatusBadge value={d.callbackStatus} />
         {['FAILED', 'DLQ'].includes(d.deliveryStatus) && (
@@ -69,7 +68,6 @@ function TraceDetail({
 }) {
   const s = useRuntime()
   const act = useAction()
-  const [shadow, setShadow] = useState(true)
   const chain = s.instances.filter((e) => e.correlationId === event.correlationId)
   const deliveries = s.deliveries.filter((d) => d.eventIds.includes(event.id))
   function node(e: EventInstance): DataNode {
@@ -126,14 +124,11 @@ function TraceDetail({
         )}
       </div>
       <div className="inline-bar">
-        <Checkbox checked={shadow} onChange={(e) => setShadow(e.target.checked)}>
-          仅以影子模式重放
-        </Checkbox>
         <Confirm
           title="重新路由并生成新事件实例？"
           onConfirm={() =>
             act(async () => {
-              const [result] = await apiClient.replay([event.id], shadow)
+              const [result] = await apiClient.replay([event.id])
               select(result.eventId)
             }, '单条重放已完成')
           }
@@ -182,7 +177,6 @@ export function TracePage() {
   const [eventType, setEventType] = useState(s.definitions[0].eventType)
   const [target, setTarget] = useState<string>()
   const [source, setSource] = useState<string>()
-  const [shadow, setShadow] = useState(true)
   const failed = s.deliveries.filter((d) => ['DLQ', 'FAILED'].includes(d.deliveryStatus))
   const event = s.instances.find((e) => e.id === params.get('event'))
   const history = s.instances.filter((e) => e.eventType === eventType && !e.isReplay)
@@ -343,7 +337,6 @@ export function TracePage() {
           act(async () => {
             await apiClient.replay(
               history.map((e) => e.id),
-              shadow,
               target
             )
             setBulk(false)
@@ -371,9 +364,6 @@ export function TracePage() {
             options={choices.map((sub) => ({ value: sub.id, label: sub.name }))}
           />
         </label>
-        <Checkbox checked={shadow} onChange={(e) => setShadow(e.target.checked)}>
-          仅以影子模式重放
-        </Checkbox>
         <p className="muted">匹配 {history.length} 条原始事件。每条将生成新的实例和投递记录。</p>
       </Modal>
     </>

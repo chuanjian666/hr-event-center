@@ -82,7 +82,7 @@ export function McpHubPage() {
         return {
           deliveryId:
             s.deliveries.find(
-              (d) => d.consumerCode === identity && !d.isShadow && d.deliveryStatus === 'DELIVERED'
+              (d) => d.consumerCode === identity && d.deliveryStatus === 'DELIVERED'
             )?.id ?? '',
           status: 'SUCCEEDED',
           summary: { message: '已完成 HRBP 跟进', notifiedHrbpCount: 3 },

@@ -4,7 +4,6 @@ import {
   evaluateFilter,
   object,
   toolScopes,
-  transformPayload,
   validatePayload,
   type CallbackRequest,
   type CallbackResult,
@@ -70,7 +69,7 @@ export function queryHistory(state: RuntimeState, consumer: Consumer, args: Json
       (args.correlationId && args.correlationId !== event.correlationId)
     )
       continue
-    const sub = subs.find((s) => {
+    const matched = subs.some((s) => {
       if (s.eventType !== event.eventType) return false
       try {
         return evaluateFilter(s.filterExpr, event.data)
@@ -78,10 +77,7 @@ export function queryHistory(state: RuntimeState, consumer: Consumer, args: Json
         return false
       }
     })
-    if (!sub) continue
-    const version = activeVersion(definitionOf(state, event.eventType), event.schemaVersion)
-    const redactFields = Object.keys(version.fieldSemantics).filter((key) => version.fieldSemantics[key].pii)
-    const permitted = transformPayload(event.data, sub.transformRule)
+    if (!matched) continue
     rows.push({
       eventId: event.id,
       eventType: event.eventType,
@@ -89,7 +85,7 @@ export function queryHistory(state: RuntimeState, consumer: Consumer, args: Json
       occurredAt: event.occurredAt,
       correlationId: event.correlationId,
       hopCount: event.hopCount,
-      data: transformPayload(permitted, { mode: 'REDACT', redactFields }),
+      data: structuredClone(event.data),
     })
     if (rows.length >= Number(args.limit ?? 20)) break
   }
@@ -133,8 +129,8 @@ export function invokeTool(
         '投递单不存在'
       )
       if (delivery.consumerCode !== actor) throw new DomainError('FORBIDDEN', '只能回写属于当前身份的投递单')
-      if (delivery.isShadow || delivery.deliveryStatus !== 'DELIVERED')
-        throw new DomainError('INVALID_DELIVERY', '仅可回写已送达的正式投递')
+      if (delivery.deliveryStatus !== 'DELIVERED')
+        throw new DomainError('INVALID_DELIVERY', '仅可回写已送达的投递')
       delivery.callbackStatus = args.status as CallbackRequest['status']
       delivery.callbackSummary = structuredClone((args.summary ?? {}) as JsonObject)
       delivery.callbackReceivedAt = new Date(now).toISOString()

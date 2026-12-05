@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, App, Button, Input, Select, Space, Tabs } from 'antd'
 import { ApiOutlined, CodeOutlined, FileSearchOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import { activeVersion, DomainError, toolScopes, type JsonObject, type ToolName } from '@hrmc/shared'
-import { apiClient, useRuntime } from '../api/client'
+import { apiClient, apiMode, useRuntime } from '../api/client'
 import { eventTypes } from '../api/seedData'
 import { JsonCodeBlock } from '../components/JsonCodeBlock'
 import { StatusBadge } from '../components/StatusBadge'
@@ -24,7 +24,8 @@ const names: Record<ToolName, string> = {
   publish_event: '发布事件',
 }
 function ResourcePreview({ actor, uri }: { actor: string; uri: string }) {
-  const { definitions, consumers } = useRuntime()
+  const { definitions } = useRuntime()
+  const catalogVersion = JSON.stringify(definitions.map(d => [d.eventType, d.name, d.description, d.category, d.status, d.activeSchemaVersion]))
   const [output, setOutput] = useState<{ value?: unknown; error?: string }>({})
   useEffect(() => {
     let current = true
@@ -39,7 +40,7 @@ function ResourcePreview({ actor, uri }: { actor: string; uri: string }) {
     return () => {
       current = false
     }
-  }, [actor, uri, definitions, consumers])
+  }, [actor, uri, catalogVersion])
   if (output.error) return <Alert type="warning" message={output.error} />
   return output.value === undefined ? (
     <p className="muted">读取资源中…</p>
@@ -56,25 +57,28 @@ export function McpHubPage() {
   const [raw, setRaw] = useState('{}')
   const [response, setResponse] = useState<{ value: unknown; ok: boolean }>()
   const [resource, setResource] = useState('catalog')
-  const [type, setType] = useState(s.definitions[0].eventType)
+  const [type, setType] = useState(s.definitions[0]?.eventType ?? '')
   const act = useAction()
   const { message } = App.useApp()
   if (!consumer) return <Alert type="info" showIcon message="请先在消费者注册表中注册一个 AGENT 类型的模拟身份。" />
   const actor = consumer.code
   function demo(t: ToolName): JsonObject {
-    const followup = s.definitions.find((d) => d.eventType === eventTypes.followup)!
+    const followup = s.definitions.find((d) => d.eventType === eventTypes.followup) ?? s.definitions.find(d => d.sourceCode === actor)
     switch (t) {
       case 'list_event_catalog':
         return {}
       case 'get_event_schema':
-        return { eventType: eventTypes.ec }
-      case 'publish_event':
+        return { eventType: s.definitions.find(d => d.eventType === eventTypes.ec)?.eventType ?? s.definitions[0]?.eventType ?? '' }
+      case 'publish_event': {
+        if (!followup) return { eventType: '', data: {} }
+        const parent = s.instances.find(e => e.eventType === eventTypes.ec)
         return {
           eventType: followup.eventType,
           subject: 'emp:E100234',
-          parentId: s.instances.find((e) => e.eventType === eventTypes.ec)?.id ?? '',
+          ...(parent && { parentId: parent.id }),
           data: activeVersion(followup).samplePayload,
         }
+      }
     }
   }
   function choose(t: ToolName, a: string) {
@@ -93,7 +97,8 @@ export function McpHubPage() {
     },
   }
   const available = s.definitions.filter((d) => d.status === 'ACTIVE')
-  const uri = 'hrmc://catalog/events' + (resource === 'schema' ? '/' + type : '')
+  const selectedType = type || available[0]?.eventType || ''
+  const uri = 'hrmc://catalog/events' + (resource === 'schema' ? '/' + selectedType : '')
   return (
     <>
       <Heading
@@ -209,7 +214,7 @@ export function McpHubPage() {
               <span>Streamable HTTP</span>
             </div>
             <JsonCodeBlock title="Agent 平台配置" value={config} />
-            <p className="muted">原型在本地模拟请求。接入服务时替换服务地址与完整 MCP Key。</p>
+            <p className="muted">{apiMode === 'http' ? '使用已启用 AGENT 的完整 MCP Key，通过 Streamable HTTP 连接 /mcp。' : '原型在本地模拟请求。接入服务时替换服务地址与完整 MCP Key。'}</p>
             <h4>当前身份权限</h4>
             <div className="scopes">
               {consumer.mcpScopes.map((scope) => (
@@ -242,7 +247,7 @@ export function McpHubPage() {
                       ]}
                     />
                     {resource === 'schema' && (
-                      <Select value={type} onChange={setType} options={opts(available.map((d) => d.eventType))} />
+                      <Select value={selectedType} onChange={setType} options={opts(available.map((d) => d.eventType))} />
                     )}
                   </Space>
                   <ResourcePreview

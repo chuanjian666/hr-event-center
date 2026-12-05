@@ -116,11 +116,11 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
   const [form] = Form.useForm<Subscription>()
   const act = useAction()
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>()
-  const eventType = Form.useWatch('eventType', form) ?? item?.eventType ?? s.definitions[0].eventType
+  const eventType = Form.useWatch('eventType', form) ?? item?.eventType ?? s.definitions[0]?.eventType
   const def = s.definitions.find((d) => d.eventType === eventType)!
   const defaults: Partial<Subscription> = {
-    consumerCode: s.consumers[0].code,
-    eventType: s.definitions[0].eventType,
+    consumerCode: s.consumers[0]?.code,
+    eventType: s.definitions[0]?.eventType,
     sinkType: 'webhook',
     sinkConfig: configDefaults(sinkPlugins.webhook.configSchema),
     filterExpr: '',
@@ -189,7 +189,7 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
         <Form.Item name="filterExpr" label="CEL 过滤规则">
           <Input.TextArea className="json-input" rows={2} placeholder="data.milestone == 'DAY_1'" />
         </Form.Item>
-        <Button icon={<FilterOutlined />} onClick={() => void trial()}>
+        <Button disabled={!def} icon={<FilterOutlined />} onClick={() => void trial()}>
           用事件示例试跑
         </Button>
         {feedback && <Alert type={feedback.ok ? 'info' : 'error'} message={feedback.text} showIcon />}

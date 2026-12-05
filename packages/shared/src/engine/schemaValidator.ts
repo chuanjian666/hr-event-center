@@ -1,5 +1,5 @@
 import Ajv, { type ValidateFunction } from 'ajv'
-import Ajv2020 from 'ajv/dist/2020'
+import Ajv2020 from 'ajv/dist/2020.js'
 import addFormats from 'ajv-formats'
 import type { Schema, ValidationMode, ValidationResult } from '../types'
 import { DomainError } from '../types'

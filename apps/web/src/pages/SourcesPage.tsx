@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { App, Button, Drawer, Form, Input, Select, Space } from 'antd'
 import { ApiOutlined, CopyOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons'
 import { configDefaults, sourcePlugins, type EventSource, type SourcePlugin } from '@hrmc/shared'
-import { apiClient, useRuntime } from '../api/client'
+import { apiClient, apiMode, supportedSourcePlugins, useRuntime } from '../api/client'
 import { SchemaConfigForm } from '../components/SchemaConfigForm'
 import { StatusBadge } from '../components/StatusBadge'
 import { OneTimeKey } from '../components/OneTimeKey'
@@ -38,7 +38,7 @@ export function SourcesPage() {
     <>
       <Heading
         title="事件源管理"
-        description="管理上游系统、飞书长连接与 Agent 的事件接入配置。"
+        description={apiMode === 'http' ? '管理 HTTP Push 与 MCP 事件接入配置。' : '管理上游系统、飞书长连接与 Agent 的事件接入配置。'}
         action={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => start()}>
             新建事件源
@@ -135,9 +135,9 @@ export function SourcesPage() {
           </div>
           <Form.Item name="pluginType" label="接入插件" rules={required}>
             <Select
-              options={Object.entries(sourcePlugins).map(([value, p]) => ({
+              options={supportedSourcePlugins().map((value) => ({
                 value,
-                label: p.name + ' · ' + value,
+                label: sourcePlugins[value].name + ' · ' + value,
               }))}
               onChange={(v: SourcePlugin) =>
                 form.setFieldValue('config', configDefaults(sourcePlugins[v].configSchema))
@@ -178,7 +178,9 @@ export function SourcesPage() {
                 </div>
                 <div className="muted">
                   <KeyOutlined />{' '}
-                  {editing && editing !== 'new' && editing.apiKeyPrefix
+                  {apiMode === 'http' && plugin === 'mcp'
+                    ? '使用同编码 AGENT 消费者的 MCP Key'
+                    : editing && editing !== 'new' && editing.apiKeyPrefix
                     ? editing.apiKeyPrefix + '••••••'
                     : '保存后将自动签发一次性 API Key'}
                 </div>

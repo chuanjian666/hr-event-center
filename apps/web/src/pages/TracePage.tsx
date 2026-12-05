@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Button, Collapse, Drawer, Empty, Modal, Select, Space, Tabs, Timeline, Tree } from 'antd'
 import type { TreeProps } from 'antd'
 import { BranchesOutlined, ClockCircleOutlined, HistoryOutlined, WarningOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
-import type { Delivery, EventInstance, RuntimeState } from '@hrmc/shared'
-import { apiClient, useRuntime } from '../api/client'
+import type { Delivery, EventInstance, RuntimeState, TraceResponse } from '@hrmc/shared'
+import { apiClient, apiMode, useRuntime } from '../api/client'
 import { formatSubject, IdTag } from '../components/IdTag'
 import { JsonCodeBlock } from '../components/JsonCodeBlock'
 import { StatusBadge } from '../components/StatusBadge'
@@ -118,14 +118,15 @@ function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
 
 function TraceDetail({
   event,
+  state: s,
   select,
   close,
 }: {
   event: EventInstance
+  state: RuntimeState
   select: (id: string) => void
   close: () => void
 }) {
-  const s = useRuntime()
   const act = useAction()
   const definition = s.definitions.find((d) => d.eventType === event.eventType)
   const source = s.sources.find((src) => src.code === event.sourceCode)
@@ -282,11 +283,30 @@ export function TracePage() {
   const act = useAction()
   const [selected, setSelected] = useState<string[]>([])
   const [bulk, setBulk] = useState(false)
-  const [eventType, setEventType] = useState(s.definitions[0].eventType)
+  const [selectedType, setEventType] = useState('')
+  const eventType = selectedType || s.definitions[0]?.eventType || ''
   const [target, setTarget] = useState<string>()
   const [source, setSource] = useState<string>()
   const failed = s.deliveries.filter((d) => ['DLQ', 'FAILED'].includes(d.deliveryStatus))
-  const event = s.instances.find((e) => e.id === params.get('event'))
+  const selectedId = params.get('event')
+  const [trace, setTrace] = useState<{ id: string; result: TraceResponse }>()
+  const [traceError, setTraceError] = useState('')
+  useEffect(() => {
+    let active = true
+    setTraceError('')
+    if (selectedId && apiMode === 'http') {
+      apiClient.getTrace(selectedId).then(result => {
+        if (active) setTrace({ id: selectedId, result })
+      }).catch(error => {
+        if (active) setTraceError(error instanceof Error ? error.message : '无法加载链路')
+      })
+    }
+    return () => { active = false }
+  }, [selectedId, s.deliveries])
+  const detailState = trace && trace.id === selectedId
+    ? { ...s, instances: trace.result.instances, deliveries: trace.result.deliveries }
+    : s
+  const event = detailState.instances.find(e => e.id === selectedId)
   const history = s.instances.filter((e) => e.eventType === eventType && !e.isReplay)
   const choices = s.subscriptions.filter((sub) => sub.eventType === eventType && sub.status === 'ACTIVE')
   function select(id: string) {
@@ -453,8 +473,9 @@ export function TracePage() {
           },
         ]}
       />
+      {traceError && <Alert type="error" message={traceError} />}
       {event && (
-        <TraceDetail key={event.traceId} event={event} select={select} close={() => setParams({ tab })} />
+        <TraceDetail key={event.traceId} state={detailState} event={event} select={select} close={() => setParams({ tab })} />
       )}
       <Modal
         open={bulk}

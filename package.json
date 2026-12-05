@@ -9,8 +9,12 @@
   "scripts": {
     "dev": "npm run dev -w @hrmc/web",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm run test -w @hrmc/shared",
-    "build": "npm run build -w @hrmc/web"
+    "test": "npm run test -w @hrmc/shared && npm run test -w @hrmc/server",
+    "build": "npm run build -w @hrmc/server && npm run build -w @hrmc/web",
+    "dev:server": "npm run dev -w @hrmc/server",
+    "dev:web": "npm run dev -w @hrmc/web",
+    "db:migrate": "npm run db:migrate -w @hrmc/server",
+    "db:seed": "npm run db:seed -w @hrmc/server"
   },
   "devDependencies": {
     "typescript": "5.9.3",

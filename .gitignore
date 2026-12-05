@@ -5,3 +5,6 @@ coverage/
 .DS_Store
 var/
 __pycache__/
+.env
+.env.local
+.env.*.local

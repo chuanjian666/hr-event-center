@@ -242,7 +242,7 @@ type DefinitionInput = Parameters<typeof apiClient.saveDefinition>[0]
 export function EventsPage() {
   const { definitions, sources, subscriptions } = useRuntime()
   const [params, setParams] = useSearchParams()
-  const selected = params.get('type') ?? definitions[0].eventType
+  const selected = params.get('type') ?? definitions[0]?.eventType
   const def = definitions.find((d) => d.eventType === selected) ?? definitions[0]
   const [detail, setDetail] = useState<string>()
   const opened = definitions.find((d) => d.eventType === detail)
@@ -256,7 +256,7 @@ export function EventsPage() {
       d ?? {
         category: '',
         validationMode: 'STRICT',
-        sourceCode: sources[0].code,
+        sourceCode: sources[0]?.code,
       }
     )
     setEditing(d ?? 'new')
@@ -333,7 +333,7 @@ export function EventsPage() {
                 <ExperimentOutlined /> Event Playground
               </>
             ),
-            children: (
+            children: !def ? <Alert type="info" message="请先创建事件定义。" /> : (
               <Section title="Event Playground" extra={<StatusBadge value={def.validationMode} />}>
                 <div className="panel-body">
                   <label>

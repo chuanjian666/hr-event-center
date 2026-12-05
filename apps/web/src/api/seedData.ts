@@ -1,9 +1,10 @@
 import {
   object,
+  onboardingCatalog,
+  seedDefinition,
   scopes,
   sourcePlugins,
   type Consumer,
-  type EventDefinition,
   type EventSource,
   type JsonObject,
   type RuntimeState,
@@ -22,36 +23,9 @@ const str = (description: string): Schema => ({
   minLength: 1,
   description,
 })
-const date: Schema = { type: 'string', format: 'date', description: '业务日期' }
 export const defaultRetry = { maxAttempts: 3, initialDelaySec: 10, backoffMultiplier: 3, timeoutMs: 8000 }
 export function seedConfiguration(now: number): RuntimeState {
   const time = new Date(now).toISOString()
-  const employees = [
-    {
-      empId: 'E100234',
-      name: '林悦',
-      departmentName: '产品研发部',
-      hireDate: '2026-06-08',
-      hrbpId: 'BP021',
-      email: 'lin.yue@example.test',
-    },
-    {
-      empId: 'E100238',
-      name: '陈舟',
-      departmentName: '平台技术部',
-      hireDate: '2026-06-08',
-      hrbpId: 'BP033',
-      email: 'chen.zhou@example.test',
-    },
-    {
-      empId: 'E100241',
-      name: '叶宁',
-      departmentName: '客户成功部',
-      hireDate: '2026-06-08',
-      hrbpId: 'BP048',
-      email: 'ye.ning@example.test',
-    },
-  ]
   function source(
     code: string,
     name: string,
@@ -70,75 +44,11 @@ export function seedConfiguration(now: number): RuntimeState {
       apiKeyPrefix: sourcePlugins[pluginType].mode === 'passive' ? 'hrmc_src_' + code.slice(0, 3) : undefined,
     }
   }
-  function definition(
-    eventType: string,
-    name: string,
-    category: string,
-    description: string,
-    sourceCode: string,
-    jsonSchema: Schema,
-    samplePayload: JsonObject
-  ): EventDefinition {
-    return {
-      id: crypto.randomUUID(),
-      eventType,
-      name,
-      description,
-      category,
-      sourceCode,
-      maxHops: 5,
-      dedupWindowSeconds: 86400,
-      status: 'ACTIVE',
-      validationMode: 'STRICT',
-      activeSchemaVersion: 'v1',
-      versions: [
-        {
-          version: 'v1',
-          jsonSchema,
-          samplePayload,
-          createdAt: time,
-          changelog: '首次发布业务参数',
-        },
-      ],
-    }
-  }
-  const ec = definition(
-    eventTypes.ec,
-    '员工入职周期提醒',
-    '入职管理',
-    'EC 在入职 180 天管理周期内，按里程碑汇总员工名单，通知 HRBP 和协作 Agent。',
-    'ec-core',
-    object({
-      milestone: { ...str('入职里程碑'), enum: ['DAY_1', 'DAY_30', 'DAY_90', 'DAY_180'] },
-      triggerDate: date,
-      employees: {
-        type: 'array',
-        description: '本次提醒员工',
-        minItems: 1,
-        items: object(
-          {
-            empId: str('员工编号'),
-            name: str('员工姓名'),
-            departmentName: str('所属部门'),
-            hireDate: date,
-            hrbpId: str('负责 HRBP'),
-            email: { ...str('工作邮箱'), format: 'email' },
-          },
-          ['empId', 'name', 'departmentName', 'hrbpId']
-        ),
-      },
-    }),
-    { milestone: 'DAY_180', triggerDate: '2026-12-05', employees }
-  )
-  const latest = structuredClone(ec.versions[0])
-  latest.version = 'v2'
-  latest.jsonSchema.properties!.batchCode = str('可选的入职批次编号')
-  latest.changelog = '新增可选入职批次编号 batchCode'
-  ec.versions.push(latest)
-  ec.activeSchemaVersion = 'v2'
+  const { ec, followup } = onboardingCatalog(time)
   const definitions = [
     ec,
-    definition(
+    seedDefinition(
+      time,
       eventTypes.approval,
       '飞书审批状态变更',
       '审批流程',
@@ -151,7 +61,8 @@ export function seedConfiguration(now: number): RuntimeState {
       }),
       { instanceId: 'APP-260812', applicant: '周晴', status: 'APPROVED' }
     ),
-    definition(
+    seedDefinition(
+      time,
       eventTypes.org,
       '飞书人事与组织异动',
       '组织人事',
@@ -161,24 +72,11 @@ export function seedConfiguration(now: number): RuntimeState {
         empId: str('员工编号'),
         departmentCode: str('新部门编码'),
         changeType: str('异动类型'),
-        effectiveDate: date,
+        effectiveDate: { type: 'string', format: 'date', description: '业务日期' },
       }),
       { empId: 'E100234', departmentCode: 'DEPT-TECH', changeType: 'TRANSFER', effectiveDate: '2026-12-05' }
     ),
-    definition(
-      eventTypes.followup,
-      '试用期跟进待办',
-      'Agent 派生',
-      'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',
-      'agent-aira',
-      object({
-        empId: str('员工编号'),
-        riskLevel: { ...str('跟进紧急程度'), enum: ['LOW', 'MEDIUM', 'HIGH'] },
-        reason: str('跟进原因'),
-        hrbpId: str('负责 HRBP'),
-      }),
-      { empId: 'E100234', riskLevel: 'MEDIUM', reason: '入职满 90 天转正面谈待安排', hrbpId: 'BP021' }
-    ),
+    followup,
   ]
   function consumer(
     code: string,

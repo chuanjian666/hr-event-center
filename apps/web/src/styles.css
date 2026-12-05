@@ -18,8 +18,7 @@
 * {
   box-sizing: border-box;
 }
-a,
-.text-button {
+a {
   color: var(--indigo);
   text-decoration: none;
 }
@@ -67,6 +66,7 @@ a:focus-visible {
 .brand b {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   height: 40px;
   width: 40px;
   border-radius: 11px;
@@ -78,17 +78,18 @@ a:focus-visible {
     0 4px 13px #0c102c;
 }
 .brand > span {
-  font-size: 22px;
+  font-size: 16px;
   font-weight: 730;
-  letter-spacing: 2px;
+  letter-spacing: 0.8px;
   line-height: 1.35;
+  white-space: nowrap;
 }
 .brand small {
   color: #a4afc9;
   display: block;
   font-weight: 550;
   font-size: 9px;
-  letter-spacing: 1.7px;
+  letter-spacing: 1.2px;
 }
 .nav-group {
   padding: 4px 13px 10px;
@@ -566,6 +567,11 @@ h3 small {
     monospace;
   letter-spacing: 0.1px;
 }
+.status {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 560;
+}
 .status i {
   width: 5px;
   height: 5px;
@@ -661,13 +667,11 @@ h4 {
   font-size: 13px;
   margin: 16px 0 12px;
 }
-.panel-body,
-.delivery-detail {
+.panel-body {
   padding: 18px;
 }
 .panel-body > p,
-.ant-drawer-body > p,
-.delivery-detail p {
+.ant-drawer-body > p {
   margin: 10px 0;
 }
 .form-pair {
@@ -690,6 +694,16 @@ fieldset,
 fieldset legend {
   color: var(--muted);
   font-size: 12px;
+}
+.ingest-guide {
+  display: grid;
+  gap: 10px;
+  background: #fcfcfe;
+  overflow-wrap: anywhere;
+}
+.ingest-guide .endpoint code {
+  flex: 1;
+  min-width: 0;
 }
 .inline-bar {
   margin: 14px 0;
@@ -761,52 +775,203 @@ label > .ant-select {
   margin: 7px 0;
   font-size: 12px;
 }
-.trace-meta {
-  padding: 12px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.id-tag,
+.id-tag-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+.id-tag {
+  padding: 2px 6px;
+  background: #f4f6fb;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: #4b5870;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+button.id-tag,
+.id-tag button {
+  cursor: pointer;
+}
+.id-tag:hover,
+.id-tag:focus-within {
+  border-color: #bfc4ec;
+  background: #f0f1ff;
+}
+.id-tag code {
+  overflow-wrap: anywhere;
+}
+.id-tag-label {
+  flex: none;
+  color: var(--muted);
+}
+.id-tag-copy {
+  flex: none;
+  color: var(--muted);
+}
+.id-tag.is-link {
+  padding: 0;
+  gap: 0;
+}
+.id-tag button {
+  background: transparent;
+  border: 0;
+  font: inherit;
+  padding: 2px 6px;
+}
+.id-tag-link,
+button.id-tag:hover,
+.id-tag button:hover {
+  color: var(--indigo);
+}
+.id-tag button.id-tag-copy {
+  border-left: 1px solid var(--line);
+}
+.id-tag-tooltip {
+  display: grid;
+  gap: 4px;
   overflow-wrap: anywhere;
   font-size: 12px;
 }
-.trace-meta > span,
-.tree-title small {
+.id-tag-tooltip small {
+  color: #ccd1e1;
+}
+.trace-cell {
+  max-width: 32rem;
+  gap: 5px;
+}
+.trace-line,
+.trace-ids,
+.delivery-ids,
+.trace-summary-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.replay-tag,
+.derived-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.replay-tag {
+  background: #eeedfa;
+  color: #6356a5;
+}
+.derived-tag {
+  background: #edf3ff;
+  color: #3565b4;
+}
+.delivery-summary {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   color: var(--muted);
+  font-size: 11px;
+}
+.trace-summary {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fcfcfe;
+  overflow-wrap: anywhere;
+}
+.trace-summary-head {
+  justify-content: space-between;
+}
+.trace-summary-head h2 {
+  font-size: 17px;
+  line-height: 1.45;
+}
+.trace-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 15px 0;
+}
+.trace-summary-grid dt,
+.trace-ids,
+.trace-line > .muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+.trace-summary-grid dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.trace-summary-grid code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.trace-ids,
+.delivery-ids {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.delivery-ids {
+  margin-top: 12px;
+}
+.snapshot-collapse {
+  margin-top: 10px;
+}
+.snapshot-collapse .ant-collapse-header-text {
+  color: var(--indigo);
+  font-size: 12px;
 }
 .tree-box {
   background: #f8f9fc;
+  overflow-x: auto;
+}
+.tree-box > p {
+  font-size: 12px;
+  margin-bottom: 6px;
 }
 .tree-box .ant-tree {
   background: transparent;
 }
+.tree-box .ant-tree-node-content-wrapper {
+  min-width: 0;
+}
 .tree-title {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 3px 8px;
   align-items: center;
   padding: 4px;
-}
-.tree-title code {
-  width: 100%;
-  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .tree-title strong {
   font-size: 13px;
 }
 .tree-title small {
   font-size: 11px;
-}
-.text-button {
-  background: transparent;
-  border: 0;
-  cursor: pointer;
+  color: var(--muted);
 }
 .delivery-detail {
-  padding: 0;
   font-size: 12px;
 }
 .delivery-detail .ant-timeline {
-  margin-top: 20px;
+  margin-top: 14px;
+}
+.delivery-detail .ant-timeline-item-last {
+  padding-bottom: 0;
+}
+.delivery-detail .ant-timeline-item-last > .ant-timeline-item-content {
+  min-height: auto;
 }
 .mcp-grid {
   grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr);
@@ -821,7 +986,7 @@ label > .ant-select {
   font-size: 10px;
   padding: 4px;
 }
-.endpoint span {
+.endpoint > span {
   margin-left: auto;
   font-size: 12px;
   color: var(--muted);
@@ -926,14 +1091,19 @@ label > .ant-select {
   .toolbar-end {
     margin-left: 0;
   }
-  .form-pair {
+  .form-pair,
+  .trace-summary-grid {
     grid-template-columns: 1fr;
   }
   .ant-drawer-content-wrapper {
     max-width: 100vw;
   }
-  .trace-meta code {
-    word-break: break-all;
+  .trace-cell {
+    max-width: min(65vw, 20rem);
+    overflow-wrap: anywhere;
+  }
+  .trace-summary-head > .ant-btn {
+    margin-left: auto;
   }
   .heading > .ant-select {
     max-width: 160px;

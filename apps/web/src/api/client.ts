@@ -19,7 +19,6 @@ export const apiClient: ApiClient = {
   saveSource: (input) => run(() => engine.saveSource(input)),
   deleteSource: (code) => run(() => engine.deleteSource(code)),
   toggleSource: (code) => run(() => engine.toggleSource(code)),
-  testSource: (code) => run(() => engine.testSource(code)),
   rotateKey: (code, kind) => run(() => engine.rotateKey(code, kind)),
   saveDefinition: (input) => run(() => engine.saveDefinition(input)),
   publishVersion: (...args) => run(() => engine.publishVersion(...args)),
@@ -42,6 +41,3 @@ export function useRuntime() {
 window.addEventListener('storage', (event) => {
   if (event.key === STORAGE_KEY) engine.refresh()
 })
-window.setInterval(() => {
-  void run(() => engine.tick())
-}, 1000)

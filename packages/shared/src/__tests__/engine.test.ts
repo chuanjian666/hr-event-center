@@ -279,7 +279,7 @@ describe('causal guard', () => {
     id: 'root',
     eventType: 'ec.reminder',
     sourceCode: 'ec',
-    correlationId: 'chain',
+    traceId: 'chain',
     hopCount: 0,
   } as EventInstance
   const child = {
@@ -287,18 +287,18 @@ describe('causal guard', () => {
     id: 'child',
     eventType: 'aira.risk',
     sourceCode: 'aira',
-    causationId: 'root',
+    parentId: 'root',
     hopCount: 1,
   }
-  const next = { eventType: 'care.done', sourceCode: 'care', causationId: 'child', maxHops: 2 }
-  it('inherits correlation and increments hop count', () =>
-    expect(guardLineage([root, child], next, () => 'new')).toEqual({ correlationId: 'chain', hopCount: 2 }))
-  it('rejects overflow, repeated ancestor, unknown parent and mismatched correlation', () => {
+  const next = { eventType: 'care.done', sourceCode: 'care', parentId: 'child', maxHops: 2 }
+  it('inherits traceId and increments hop count', () =>
+    expect(guardLineage([root, child], next, () => 'new')).toEqual({ traceId: 'chain', hopCount: 2 }))
+  it('rejects overflow, repeated ancestor, unknown parent and mismatched traceId', () => {
     for (const [change, code] of [
       [{ maxHops: 1 }, 'LOOP_DETECTED'],
       [{ eventType: 'ec.reminder', sourceCode: 'ec' }, 'LOOP_DETECTED'],
-      [{ causationId: 'absent' }, 'PARENT_NOT_FOUND'],
-      [{ correlationId: 'other' }, 'INVALID_LINEAGE'],
+      [{ parentId: 'absent' }, 'PARENT_NOT_FOUND'],
+      [{ traceId: 'other' }, 'INVALID_LINEAGE'],
     ] as const) {
       expect(() => guardLineage([root, child], { ...next, ...change }, () => 'new')).toThrow(
         expect.objectContaining({ code })

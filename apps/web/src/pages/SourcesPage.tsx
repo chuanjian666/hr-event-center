@@ -1,21 +1,23 @@
 import { useState } from 'react'
 import { App, Button, Drawer, Form, Input, Select, Space } from 'antd'
-import { ApiOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons'
+import { ApiOutlined, CopyOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons'
 import { configDefaults, sourcePlugins, type EventSource, type SourcePlugin } from '@hrmc/shared'
 import { apiClient, useRuntime } from '../api/client'
 import { SchemaConfigForm } from '../components/SchemaConfigForm'
 import { StatusBadge } from '../components/StatusBadge'
 import { OneTimeKey } from '../components/OneTimeKey'
-import { Confirm, DataTable, Heading, Label, opts, required, Section, timeText, useAction } from '../components/ui'
+import { Confirm, DataTable, Heading, Label, labeledOpts, required, Section, useAction } from '../components/ui'
 
 export function SourcesPage() {
   const { sources } = useRuntime()
+  const { message } = App.useApp()
   const [editing, edit] = useState<EventSource | 'new'>()
   const [secret, showSecret] = useState<string>()
-  const [testing, test] = useState<string>()
   const [form] = Form.useForm<EventSource>()
   const plugin: SourcePlugin = Form.useWatch('pluginType', form) ?? 'http_push'
-  const { message } = App.useApp()
+  const descriptor = sourcePlugins[plugin]
+  const hasConfigFields = Object.keys(descriptor.configSchema.properties ?? {}).length > 0
+  const endpointUrl = descriptor.endpoint ? location.origin + descriptor.endpoint.path : ''
   const act = useAction()
   const start = (source?: EventSource) => {
     form.resetFields()
@@ -27,7 +29,7 @@ export function SourcesPage() {
         pluginType: 'http_push',
         sourceKind: 'SERVICE',
         status: 'ENABLED',
-        config: { path: '/api/v1/events/publish' },
+        config: {},
       }
     )
     edit(source ?? 'new')
@@ -58,30 +60,12 @@ export function SourcesPage() {
             { title: '类型', render: (_, r) => <StatusBadge value={r.sourceKind} /> },
             { title: '接入插件', dataIndex: 'pluginType', className: 'mono' },
             { title: '状态', render: (_, r) => <StatusBadge value={r.status} /> },
-            { title: '健康检查', render: (_, r) => timeText(r.lastHealthCheckAt) },
             {
               title: '操作',
               render: (_, r) => (
                 <Space size={1}>
                   <Button type="link" size="small" onClick={() => start(r)}>
                     编辑
-                  </Button>
-                  <Button
-                    type="link"
-                    size="small"
-                    loading={testing === r.code}
-                    onClick={() =>
-                      act(async () => {
-                        test(r.code)
-                        try {
-                          void message.success(await apiClient.testSource(r.code))
-                        } finally {
-                          test(undefined)
-                        }
-                      })
-                    }
-                  >
-                    测试连接
                   </Button>
                   <Confirm
                     title={'确认' + (r.status === 'ENABLED' ? '停用' : '启用') + r.name + '？'}
@@ -91,12 +75,12 @@ export function SourcesPage() {
                   </Confirm>
                   {r.apiKeyPrefix && (
                     <Confirm
-                      title="轮换当前 API Key？"
+                      title="更换当前 API Key？"
                       onConfirm={() =>
-                        act(async () => showSecret(await apiClient.rotateKey(r.code, 'source')), 'API Key 已轮换')
+                        act(async () => showSecret(await apiClient.rotateKey(r.code, 'source')), 'API Key 已更换')
                       }
                     >
-                      轮换 Key
+                      更换 Key
                     </Confirm>
                   )}
                 </Space>
@@ -125,6 +109,7 @@ export function SourcesPage() {
               const key = await apiClient.saveSource({
                 ...(editing === 'new' ? {} : editing),
                 ...values,
+                config: values.config ?? {},
                 id: editing && editing !== 'new' ? editing.id : '',
                 status: editing && editing !== 'new' ? editing.status : 'ENABLED',
               })
@@ -145,7 +130,7 @@ export function SourcesPage() {
               <Input disabled={editing !== 'new'} />
             </Form.Item>
             <Form.Item name="sourceKind" label="来源类型" rules={required}>
-              <Select options={opts(['SERVICE', 'SAAS', 'AGENT'])} />
+              <Select options={labeledOpts(['SERVICE', 'SAAS', 'AGENT'])} />
             </Form.Item>
           </div>
           <Form.Item name="pluginType" label="接入插件" rules={required}>
@@ -159,12 +144,46 @@ export function SourcesPage() {
               }
             />
           </Form.Item>
-          <h3>插件配置</h3>
-          <SchemaConfigForm key={plugin} schema={sourcePlugins[plugin].configSchema} path={['config']} />
-          {editing && editing !== 'new' && editing.apiKeyPrefix && (
-            <p className="muted">
-              <KeyOutlined /> {editing.apiKeyPrefix}••••••
-            </p>
+          {hasConfigFields && (
+            <>
+              <h3>插件配置</h3>
+              <SchemaConfigForm key={plugin} schema={descriptor.configSchema} path={['config']} />
+            </>
+          )}
+          {descriptor.endpoint && (
+            <>
+              <h3>接入指引</h3>
+              <div className="form-box ingest-guide">
+                <div className="muted">事件中心固定接收端点（被动推送，无需填写上游地址）</div>
+                <div className="endpoint">
+                  <b>{descriptor.endpoint.method}</b>
+                  <code className="mono">{endpointUrl}</code>
+                  <Button
+                    size="small"
+                    icon={<CopyOutlined />}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(endpointUrl)
+                        void message.success('接入地址已复制')
+                      } catch {
+                        void message.error('请手动复制接入地址')
+                      }
+                    }}
+                  >
+                    复制
+                  </Button>
+                </div>
+                <div>
+                  <span className="muted">鉴权方式</span> <code>{descriptor.endpoint.authHint}</code>
+                </div>
+                <div className="muted">
+                  <KeyOutlined />{' '}
+                  {editing && editing !== 'new' && editing.apiKeyPrefix
+                    ? editing.apiKeyPrefix + '••••••'
+                    : '保存后将自动签发一次性 API Key'}
+                </div>
+              </div>
+            </>
           )}
         </Form>
       </Drawer>

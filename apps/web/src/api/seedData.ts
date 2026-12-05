@@ -1,6 +1,7 @@
 import {
   object,
   scopes,
+  sourcePlugins,
   type Consumer,
   type EventDefinition,
   type EventSource,
@@ -23,13 +24,6 @@ const str = (description: string): Schema => ({
 })
 const date: Schema = { type: 'string', format: 'date', description: '业务日期' }
 export const defaultRetry = { maxAttempts: 3, initialDelaySec: 10, backoffMultiplier: 3, timeoutMs: 8000 }
-export const defaultDigest = {
-  windowType: 'INTERVAL' as const,
-  intervalSeconds: 600,
-  cron: '0 9 * * *',
-  groupBy: 'data.departmentCode',
-  maxBatchSize: 100,
-}
 export function seedConfiguration(now: number): RuntimeState {
   const time = new Date(now).toISOString()
   const employees = [
@@ -73,8 +67,7 @@ export function seedConfiguration(now: number): RuntimeState {
       pluginType,
       config,
       status: 'ENABLED',
-      lastHealthCheckAt: time,
-      apiKeyPrefix: ['http_push', 'mcp'].includes(pluginType) ? 'hrmc_src_' + code.slice(0, 3) : undefined,
+      apiKeyPrefix: sourcePlugins[pluginType].mode === 'passive' ? 'hrmc_src_' + code.slice(0, 3) : undefined,
     }
   }
   function definition(
@@ -112,7 +105,7 @@ export function seedConfiguration(now: number): RuntimeState {
   const ec = definition(
     eventTypes.ec,
     '员工入职周期提醒',
-    'onboarding',
+    '入职管理',
     'EC 在入职 180 天管理周期内，按里程碑汇总员工名单，通知 HRBP 和协作 Agent。',
     'ec-core',
     object({
@@ -148,7 +141,7 @@ export function seedConfiguration(now: number): RuntimeState {
     definition(
       eventTypes.approval,
       '飞书审批状态变更',
-      'approval',
+      '审批流程',
       '审批实例状态变更后，向人事协作方同步结果及申请人。',
       'feishu-hr',
       object({
@@ -161,8 +154,8 @@ export function seedConfiguration(now: number): RuntimeState {
     definition(
       eventTypes.org,
       '飞书人事与组织异动',
-      'org',
-      '员工转岗或组织调整后，按部门聚合并同步到薪酬系统。',
+      '组织人事',
+      '员工转岗或组织调整后，实时同步到薪酬系统。',
       'feishu-hr',
       object({
         empId: str('员工编号'),
@@ -175,7 +168,7 @@ export function seedConfiguration(now: number): RuntimeState {
     definition(
       eventTypes.followup,
       '试用期跟进待办',
-      'agent_derived',
+      'Agent 派生',
       'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',
       'agent-aira',
       object({
@@ -223,7 +216,6 @@ export function seedConfiguration(now: number): RuntimeState {
       sinkType: 'webhook',
       sinkConfig: { url: 'https://' + consumerCode + '.example.test/events', method: 'POST' },
       filterExpr: '',
-      deliveryMode: 'REALTIME',
       retryPolicy: { ...defaultRetry },
       status: 'ACTIVE',
       ...overrides,
@@ -231,23 +223,19 @@ export function seedConfiguration(now: number): RuntimeState {
   }
   return {
     sources: [
-      source('ec-core', 'EC 员工中心', 'SERVICE', 'http_push', { path: '/api/v1/events/publish' }),
+      source('ec-core', 'EC 员工中心', 'SERVICE', 'http_push', {}),
       source('feishu-hr', '飞书开放平台', 'SAAS', 'feishu_ws', {
         appId: 'cli_demo_hr',
         appSecret: '••••••••',
         subscribeEvents: ['approval_instance', 'contact.user.updated_v3'],
       }),
-      source('agent-aira', 'Aira 派生事件源', 'AGENT', 'mcp', { path: '/mcp' }),
+      source('agent-aira', 'Aira HR Agent', 'AGENT', 'mcp', {}),
     ],
     definitions,
     consumers: [
       consumer('agent-aira', 'Aira HR Agent', '许言', 'AGENT', [...scopes]),
-      consumer('agent-it', 'IT 资产 Agent', '周屿', 'AGENT', ['catalog:read', 'history:read']),
-      consumer('agent-care', '关怀督办 Agent', '宋青', 'AGENT', [
-        'catalog:read',
-        'history:read',
-        'delivery:callback',
-      ]),
+      consumer('agent-it', 'IT 资产 Agent', '周屿', 'AGENT', ['catalog:read']),
+      consumer('agent-care', '关怀督办 Agent', '宋青', 'AGENT', ['catalog:read']),
       consumer('sys-payroll', '薪酬系统', '蒋宁', 'SERVICE', []),
     ],
     subscriptions: [
@@ -256,10 +244,7 @@ export function seedConfiguration(now: number): RuntimeState {
         filterExpr: "data.milestone == 'DAY_1'",
       }),
       subscription('sub-care', '试用期面谈跟进', 'agent-care', eventTypes.followup),
-      subscription('sub-payroll', '部门薪酬异动汇总', 'sys-payroll', eventTypes.org, {
-        deliveryMode: 'DIGEST',
-        digestConfig: { ...defaultDigest },
-      }),
+      subscription('sub-payroll', '部门薪酬异动同步', 'sys-payroll', eventTypes.org),
       subscription('sub-approval', '审批跟进', 'agent-care', eventTypes.approval, {
         status: 'PENDING_APPROVAL',
         sinkConfig: { url: 'https://agent-care.example.test/approvals', method: 'POST' },
@@ -267,7 +252,6 @@ export function seedConfiguration(now: number): RuntimeState {
     ],
     instances: [],
     deliveries: [],
-    batches: [],
     auditLogs: [],
   }
 }

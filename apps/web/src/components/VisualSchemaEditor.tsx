@@ -172,7 +172,7 @@ export function VisualSchemaEditor({
                   }}
                   extra={
                     <Space>
-                      <Button size="small" onClick={startInference}>从 JSON 反推</Button>
+                      <Button size="small" onClick={startInference}>从 JSON 示例生成</Button>
                       <Button size="small" icon={<PlusOutlined />} disabled={!!schemaError} onClick={() => start()}>
                         添加字段
                       </Button>
@@ -270,11 +270,11 @@ export function VisualSchemaEditor({
         ]}
       />
       <Modal
-        title="从 JSON 示例反推参数定义"
+        title="从 JSON 示例生成参数定义"
         open={inferText !== undefined}
         onCancel={() => setInferText(undefined)}
         onOk={applyInference}
-        okText="确认反推"
+        okText="确认生成"
       >
         <Form layout="vertical" component="div">
           <Form.Item
@@ -292,7 +292,7 @@ export function VisualSchemaEditor({
             />
           </Form.Item>
           <Form.Item
-            label="反推方式"
+            label="生成方式"
             extra={inferMode === 'replace' ? '保留同名字段的业务说明' : '保留已有字段，新增字段默认为非必填'}
           >
             <Radio.Group value={inferMode} onChange={(e) => setInferMode(e.target.value)}>

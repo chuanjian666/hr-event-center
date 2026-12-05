@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { activeVersion, type JsonObject, type PublishResult, type Subscription } from '../index'
+import { activeVersion, sourcePlugins, type EventSource, type JsonObject, type PublishResult, type Subscription } from '../index'
 import { MockEngine, STORAGE_KEY } from '../../../../apps/web/src/api/mockEngine'
-import { defaultDigest, eventTypes } from '../../../../apps/web/src/api/seedData'
-import { windowEnd } from '../../../../apps/web/src/api/routing'
+import { eventTypes } from '../../../../apps/web/src/api/seedData'
 
 function setup() {
-  let now = Date.parse('2026-12-05T12:00:00+08:00')
+  const now = Date.parse('2026-12-05T12:00:00+08:00')
   const contents = new Map<string, string>()
   const storage = {
     getItem: (key: string) => contents.get(key) ?? null,
@@ -17,26 +16,37 @@ function setup() {
   const state = engine.getSnapshot()
   const sample = (type: string) =>
     structuredClone(activeVersion(state.definitions.find((d) => d.eventType === type)!).samplePayload)
-  return {
-    engine,
-    storage,
-    contents,
-    sample,
-    advance: (ms: number) => {
-      now += ms
-      engine.tick()
-    },
-  }
+  return { engine, storage, contents, sample }
 }
 describe('persisted mock control plane', () => {
-  it('seeds the three supported sources and fresh webhook subscriptions over a v3 snapshot', () => {
+  it('seeds the three supported sources and trimmed MCP scopes over v5, v6 and v7 snapshots', () => {
     const { engine, storage, contents } = setup()
     contents.clear()
-    storage.setItem('hrmc.phase1.v3', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
-    const { sources, subscriptions } = new MockEngine(storage).getSnapshot()
-    expect(contents.has('hrmc.phase1.v4')).toBe(true)
+    storage.setItem('hrmc.phase1.v5', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
+    storage.setItem('hrmc.phase1.v6', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
+    // Frozen v7 storage fixture with an open payroll group and a delivery linked to two events.
+    storage.setItem(
+      'hrmc.phase1.v7',
+      atob(
+        'eyJzb3VyY2VzIjpbXSwiZGVmaW5pdGlvbnMiOltdLCJjb25zdW1lcnMiOltdLCJzdWJzY3JpcHRpb25zIjpbXSwiaW5zdGFuY2Vz' +
+          'IjpbXSwiZGVsaXZlcmllcyI6W3siaWQiOiJkbHZfb2xkIiwic3Vic2NyaXB0aW9uSWQiOiJzdWItcGF5cm9sbCIsImRlbGl2ZXJ5' +
+          'TW9kZSI6IkRJR0VTVCIsImRpZ2VzdEJhdGNoSWQiOiJiYXRfb2xkIiwiZXZlbnRJZHMiOlsiZXZ0X2EiLCJldnRfYiJdLCJkZWxp' +
+          'dmVyeVN0YXR1cyI6IlBFTkRJTkciLCJhdHRlbXB0cyI6W119XSwiYmF0Y2hlcyI6W3siaWQiOiJiYXRfb2xkIiwic3Vic2NyaXB0' +
+          'aW9uSWQiOiJzdWItcGF5cm9sbCIsImV2ZW50SWRzIjpbImV2dF9hIiwiZXZ0X2IiXSwic3RhdHVzIjoiT1BFTiJ9XSwiYXVkaXRM' +
+          'b2dzIjpbXX0='
+      )
+    )
+    const { sources, subscriptions, consumers, deliveries } = new MockEngine(storage).getSnapshot()
+    expect(STORAGE_KEY).toBe('hrmc.phase1.v10')
+    expect(contents.has(STORAGE_KEY)).toBe(true)
+    expect(deliveries.length).toBeGreaterThan(0)
+    expect(deliveries.every((d) => typeof d.eventId === 'string')).toBe(true)
     expect(sources.map((source) => source.code)).toEqual(['ec-core', 'feishu-hr', 'agent-aira'])
     expect(sources.find((source) => source.code === 'ec-core')?.sourceKind).toBe('SERVICE')
+    expect(sources.find((source) => source.code === 'agent-aira')?.name).toBe('Aira HR Agent')
+    expect(consumers.find((c) => c.code === 'agent-aira')?.mcpScopes).toEqual(['catalog:read', 'event:publish'])
+    expect(consumers.find((c) => c.code === 'agent-it')?.mcpScopes).toEqual(['catalog:read'])
+    expect(consumers.find((c) => c.code === 'agent-care')?.mcpScopes).toEqual(['catalog:read'])
     expect(subscriptions.find((s) => s.id === 'sub-payroll')).toMatchObject({
       sinkType: 'webhook',
       sinkConfig: { url: 'https://sys-payroll.example.test/events', method: 'POST' },
@@ -53,7 +63,7 @@ describe('persisted mock control plane', () => {
     expect(payroll).toMatchObject({ consumerType: 'SERVICE', mcpScopes: [] })
     expect(payroll.mcpKeyPrefix).toBeUndefined()
     const forbidden = expect.objectContaining({ code: 'FORBIDDEN', message: '仅 AGENT 类型消费者可调用 MCP 工具' })
-    expect(() => engine.callTool(payroll.code, 'query_event_history', {})).toThrow(forbidden)
+    expect(() => engine.callTool(payroll.code, 'list_event_catalog', {})).toThrow(forbidden)
     expect(() => engine.readResource(payroll.code, 'hrmc://catalog/events')).toThrow(forbidden)
     expect(() => engine.readResource(payroll.code, 'hrmc://catalog/events/' + eventTypes.ec)).toThrow(forbidden)
     expect(() => engine.rotateKey(payroll.code, 'mcp')).toThrow(
@@ -72,7 +82,7 @@ describe('persisted mock control plane', () => {
 
     engine.saveConsumer({ ...saved(), consumerType: 'AGENT', mcpScopes: ['catalog:read'] })
     expect(saved().mcpKeyPrefix).toMatch(/^hrmc_mcp_/)
-    expect(engine.callTool(code, 'list_event_catalog', { category: 'onboarding' })).toHaveLength(1)
+    expect(engine.callTool(code, 'list_event_catalog', { category: '入职管理' })).toHaveLength(1)
 
     engine.saveConsumer({ ...saved(), consumerType: 'SERVICE' })
     expect(saved().mcpScopes).toEqual([])
@@ -81,8 +91,8 @@ describe('persisted mock control plane', () => {
     expect(restored).toMatchObject({ consumerType: 'SERVICE', mcpScopes: [] })
     expect(restored).not.toHaveProperty('mcpKeyPrefix')
   })
-  it('delivers the full EC payload to matching webhooks, completes Aira callback and forwards to Care', () => {
-    const { engine, sample, advance, storage } = setup()
+  it('delivers the full EC payload to matching webhooks and forwards derived events to Care', () => {
+    const { engine, sample, storage } = setup()
     const input = {
       eventType: eventTypes.ec,
       data: { ...sample(eventTypes.ec), milestone: 'DAY_1' },
@@ -103,64 +113,46 @@ describe('persisted mock control plane', () => {
     const root = engine.publishEvent(input)
     expect(root).toMatchObject({ hopCount: 0, matchedSubscriptions: 2, deduplicated: false })
     expect(engine.publishEvent(input)).toMatchObject({ eventId: root.eventId, deduplicated: true })
-    const deliveries = engine.getSnapshot().deliveries.filter((d) => d.eventIds.includes(root.eventId))
+    const deliveries = engine.getSnapshot().deliveries.filter((d) => d.eventId === root.eventId)
     const itDelivery = deliveries.find((d) => d.consumerCode === 'agent-it')!
     const itData = itDelivery.deliveredPayloadSnapshot!.data as JsonObject
     expect(itDelivery).toMatchObject({ deliveryStatus: 'DELIVERED', attempts: [{ httpStatus: 202 }] })
     expect(itData).toEqual(input.data)
     expect(itData.employees).not.toBe(engine.getSnapshot().instances[0].data.employees)
-    expect(deliveries.find((d) => d.consumerCode === 'agent-aira')?.callbackStatus).toBe('PROCESSING')
-    advance(1600)
-    const aira = engine
-      .getSnapshot()
-      .deliveries.find((d) => d.consumerCode === 'agent-aira' && d.eventIds.includes(root.eventId))!
-    expect(aira).toMatchObject({ callbackStatus: 'SUCCEEDED', callbackSummary: { notifiedHrbpCount: 3 } })
-    const input2 = { eventType: eventTypes.followup, causationId: root.eventId, data: sample(eventTypes.followup) }
-    const child = engine.callTool('agent-aira', 'publish_event', input2) as PublishResult
-    expect(child).toMatchObject({ correlationId: root.correlationId, hopCount: 1, matchedSubscriptions: 1 })
-    const care = engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(child.eventId))!
-    expect(care.consumerCode).toBe('agent-care')
-    engine.callTool('agent-care', 'report_delivery_result', {
-      deliveryId: care.id,
-      status: 'SUCCEEDED',
-      summary: { message: '跟进完成' },
+    expect(deliveries.find((d) => d.consumerCode === 'agent-aira')).toMatchObject({
+      deliveryStatus: 'DELIVERED',
+      attempts: [{ httpStatus: 202 }],
     })
+    const input2 = { eventType: eventTypes.followup, parentId: root.eventId, data: sample(eventTypes.followup) }
+    const child = engine.callTool('agent-aira', 'publish_event', input2) as PublishResult
+    expect(child).toMatchObject({ traceId: root.traceId, hopCount: 1, matchedSubscriptions: 1 })
+    const care = engine.getSnapshot().deliveries.find((d) => d.eventId === child.eventId)!
+    expect(care).toMatchObject({ consumerCode: 'agent-care', deliveryStatus: 'DELIVERED' })
+    expect(care.deliveredPayloadSnapshot).toMatchObject({ traceid: root.traceId, parentid: root.eventId })
     const restored = new MockEngine(storage)
     expect(restored.getSnapshot().deliveries.find((d) => d.id === care.id)).toMatchObject({
-      callbackStatus: 'SUCCEEDED',
-      callbackSummary: { message: '跟进完成' },
+      deliveryStatus: 'DELIVERED',
     })
     expect(() =>
-      engine.callTool('agent-aira', 'publish_event', { ...input2, causationId: child.eventId })
+      engine.callTool('agent-aira', 'publish_event', { ...input2, parentId: child.eventId })
     ).toThrow(expect.objectContaining({ code: 'LOOP_DETECTED' }))
     expect(engine.getSnapshot().auditLogs[0].result).toBe('LOOP_DETECTED')
   })
-  it('lists catalog and versioned schema and enforces scopes, callback ownership and history filters', () => {
-    const { engine } = setup()
-    expect(engine.callTool('agent-it', 'list_event_catalog', { category: 'onboarding' })).toHaveLength(1)
+  it('lists catalog and versioned schema and enforces MCP scopes and source ownership', () => {
+    const { engine, sample } = setup()
+    expect(engine.callTool('agent-it', 'list_event_catalog', { category: '入职管理' })).toHaveLength(1)
     expect(
       engine.callTool('agent-it', 'get_event_schema', { eventType: eventTypes.ec, version: 'v1' })
     ).toMatchObject({ version: 'v1' })
-    const history = engine.callTool('agent-it', 'query_event_history', {}) as {
-      eventId: string
-      data: JsonObject
-      eventType: string
-    }[]
-    expect(history.length).toBeGreaterThan(0)
-    for (const row of history) {
-      expect(row.eventType).toBe(eventTypes.ec)
-      expect(row.data.milestone).toBe('DAY_1')
-      const event = engine.getSnapshot().instances.find((e) => e.id === row.eventId)!
-      expect(row.data).toEqual(event.data)
-      expect(row.data.employees).not.toBe(event.data.employees)
-    }
     expect(() => engine.callTool('agent-it', 'publish_event', {})).toThrow(
       expect.objectContaining({ code: 'FORBIDDEN' })
     )
-    const id = engine.getSnapshot().deliveries.find((d) => d.consumerCode === 'agent-care')!.id
     expect(() =>
-      engine.callTool('agent-aira', 'report_delivery_result', { deliveryId: id, status: 'SUCCEEDED' })
-    ).toThrow(expect.objectContaining({ code: 'FORBIDDEN' }))
+      engine.callTool('agent-aira', 'publish_event', {
+        eventType: eventTypes.ec,
+        data: sample(eventTypes.ec),
+      })
+    ).toThrow(expect.objectContaining({ code: 'FORBIDDEN', message: '该身份无权代表此事件源发布' }))
   })
   it('retries a DLQ delivery, replays to the selected subscription or all matches, and restores state', () => {
     const { engine, storage } = setup()
@@ -170,20 +162,20 @@ describe('persisted mock control plane', () => {
       deliveryStatus: 'DELIVERED',
       attempts: [...old.attempts, expect.objectContaining({ attemptNo: 4, httpStatus: 202 })],
     })
-    const [replay] = engine.replay(old.eventIds, old.subscriptionId)
+    const [replay] = engine.replay([old.eventId], old.subscriptionId)
     expect(engine.getSnapshot().instances[0]).toMatchObject({
       isReplay: true,
-      replayedFromEventId: old.eventIds[0],
+      replayedFromEventId: old.eventId,
     })
-    expect(engine.getSnapshot().deliveries.filter((d) => d.eventIds.includes(replay.eventId))).toMatchObject([
+    expect(engine.getSnapshot().deliveries.filter((d) => d.eventId === replay.eventId)).toMatchObject([
       { deliveryStatus: 'DELIVERED', subscriptionId: old.subscriptionId, attempts: [{ httpStatus: 202 }] },
     ])
-    const [all] = engine.replay(old.eventIds)
+    const [all] = engine.replay([old.eventId])
     expect(all.matchedSubscriptions).toBe(2)
     const aira = engine.getSnapshot().deliveries.find(
-      (d) => d.consumerCode === 'agent-aira' && d.eventIds.includes(all.eventId)
+      (d) => d.consumerCode === 'agent-aira' && d.eventId === all.eventId
     )
-    expect(aira).toMatchObject({ deliveryStatus: 'DELIVERED', callbackStatus: 'PROCESSING' })
+    expect(aira).toMatchObject({ deliveryStatus: 'DELIVERED' })
     const restored = new MockEngine(storage)
     expect(restored.getSnapshot()).toEqual(JSON.parse(storage.getItem(STORAGE_KEY)!))
     restored.reset()
@@ -210,32 +202,29 @@ describe('persisted mock control plane', () => {
     engine.toggleSource('agent-aira')
     expect(() => engine.publishEvent(input)).toThrow(expect.objectContaining({ code: 'SOURCE_DISABLED' }))
   })
-  it('requires an active, matching subscription for event history and delivery callbacks', () => {
+  it('requires an active, matching subscription for event routing and delivery', () => {
     const { engine, sample } = setup()
     const eventType = eventTypes.approval
     const sub = engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-approval')!
     const edit: Subscription = { ...sub, filterExpr: "data.status == 'APPROVED'", status: 'ACTIVE' }
     engine.saveSubscription(edit)
-    const history = () => engine.callTool('agent-care', 'query_event_history', { eventType })
     const data = sample(eventType)
     expect(engine.publishEvent({ eventType, data }).matchedSubscriptions).toBe(0)
-    expect(history()).toEqual([])
     engine.transitionSubscription(sub.id, 'approve')
     const hit = engine.publishEvent({ eventType, data })
     const miss = engine.publishEvent({ eventType, data: { ...data, status: 'REJECTED' } })
-    expect(history()).toContainEqual(expect.objectContaining({ eventId: hit.eventId, data }))
-    expect(history()).not.toContainEqual(expect.objectContaining({ eventId: miss.eventId }))
-    const delivery = engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(miss.eventId))!
-    expect(delivery.deliveryStatus).toBe('FILTERED_OUT')
-    expect(() =>
-      engine.callTool('agent-care', 'report_delivery_result', { deliveryId: delivery.id, status: 'SUCCEEDED' })
-    ).toThrow(expect.objectContaining({ code: 'INVALID_DELIVERY' }))
-    expect(engine.callTool('agent-it', 'query_event_history', { eventType })).toEqual([])
+    expect(engine.getSnapshot().deliveries.find((d) => d.eventId === hit.eventId)).toMatchObject({
+      deliveryStatus: 'DELIVERED',
+      deliveredPayloadSnapshot: { data },
+    })
+    expect(engine.getSnapshot().deliveries.find((d) => d.eventId === miss.eventId)).toMatchObject({
+      deliveryStatus: 'FILTERED_OUT',
+    })
     engine.transitionSubscription(sub.id, 'pause')
     engine.saveSubscription(edit)
-    expect(history()).toEqual([])
+    expect(engine.publishEvent({ eventType, data }).matchedSubscriptions).toBe(0)
     engine.transitionSubscription(sub.id, 'resume')
-    expect(history()).toContainEqual(expect.objectContaining({ eventId: hit.eventId }))
+    expect(engine.publishEvent({ eventType, data }).matchedSubscriptions).toBe(1)
   })
   it('rejects the pending subscription and prevents subsequent approval', () => {
     const { engine } = setup()
@@ -245,30 +234,18 @@ describe('persisted mock control plane', () => {
       expect.objectContaining({ code: 'INVALID_STATE' })
     )
   })
-  it('groups Digest events by department and delivers full payloads on capacity or window expiry', () => {
-    const { engine, sample, advance } = setup()
-    const payroll = engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-payroll')!
-    engine.saveSubscription({
-      ...payroll,
-      digestConfig: { ...defaultDigest, maxBatchSize: 2, intervalSeconds: 60 },
-    })
-    const input = { eventType: eventTypes.org, data: { ...sample(eventTypes.org), departmentCode: 'DEPT-NEW' } }
-    const first = engine.publishEvent(input)
-    expect(engine.getSnapshot().deliveries[0].deliveryStatus).toBe('PENDING')
-    const other = engine.publishEvent({ ...input, data: { ...input.data, departmentCode: 'DEPT-OTHER' } })
-    const second = engine.publishEvent(input)
-    expect(engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(first.eventId))).toMatchObject({
+  it('immediately delivers each organization change to payroll as a single CloudEvents 1.0 event', () => {
+    const { engine, sample } = setup()
+    const data = sample(eventTypes.org)
+    const published = engine.publishEvent({ eventType: eventTypes.org, data })
+    const deliveries = engine.getTrace(published.eventId).deliveries
+    expect(deliveries).toMatchObject([{
+      subscriptionId: 'sub-payroll',
+      eventId: published.eventId,
       deliveryStatus: 'DELIVERED',
-      eventIds: [first.eventId, second.eventId],
-      deliveredPayloadSnapshot: {
-        count: 2,
-        events: [{ id: first.eventId, data: input.data }, { id: second.eventId, data: input.data }],
-      },
-    })
-    const otherDelivery = () => engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(other.eventId))!
-    expect(otherDelivery().deliveryStatus).toBe('PENDING')
-    advance(61000)
-    expect(otherDelivery()).toMatchObject({ deliveryStatus: 'DELIVERED', attempts: [{ httpStatus: 202 }] })
+      attempts: [{ httpStatus: 202 }],
+      deliveredPayloadSnapshot: { specversion: '1.0', id: published.eventId, type: eventTypes.org, data },
+    }])
   })
   it('returns per-event batch results and scoped resource/trace views', () => {
     const { engine, sample } = setup()
@@ -280,27 +257,10 @@ describe('persisted mock control plane', () => {
       eventType: eventTypes.ec,
       version: 'v2',
     })
-    const child = engine.getSnapshot().instances.find((e) => e.causationId)!
+    const child = engine.getSnapshot().instances.find((e) => e.parentId)!
     const trace = engine.getTrace(child.id)
-    expect(trace.instances.map((e) => e.id)).toContain(child.causationId)
+    expect(trace.instances.map((e) => e.id)).toContain(child.parentId)
     expect(trace.deliveries.some((d) => d.consumerCode === 'agent-care')).toBe(true)
-  })
-  it('retains an explicit MCP callback when the automatic callback comes due', () => {
-    const { engine, sample, advance } = setup()
-    const result = engine.publishEvent({ eventType: eventTypes.ec, data: sample(eventTypes.ec) })
-    const delivery = engine
-      .getSnapshot()
-      .deliveries.find((d) => d.consumerCode === 'agent-aira' && d.eventIds.includes(result.eventId))!
-    engine.callTool('agent-aira', 'report_delivery_result', {
-      deliveryId: delivery.id,
-      status: 'PROCESSING',
-      summary: { stage: '待人工跟进' },
-    })
-    advance(3000)
-    expect(engine.getSnapshot().deliveries.find((d) => d.id === delivery.id)).toMatchObject({
-      callbackStatus: 'PROCESSING',
-      callbackSummary: { stage: '待人工跟进' },
-    })
   })
   it('keeps state atomic on storage failure and recovers a truncated snapshot', () => {
     const { storage, sample } = setup()
@@ -315,32 +275,6 @@ describe('persisted mock control plane', () => {
     )
     expect(engine.getSnapshot()).toBe(before)
   })
-  it('resolves numeric cron schedules and rejects invalid ranges', () => {
-    const start = new Date(2026, 11, 5, 8, 15).getTime()
-    expect(windowEnd({ ...defaultDigest, windowType: 'CRON', cron: '0 9 * * *' }, start)).toBe(
-      new Date(2026, 11, 5, 9).getTime()
-    )
-    expect(() => windowEnd({ ...defaultDigest, windowType: 'CRON', cron: '61 9 * * *' }, start)).toThrow()
-  })
-  it('delivers an open Digest batch when its cron boundary is reached', () => {
-    const { engine, sample, advance } = setup()
-    const payroll = engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-payroll')!
-    engine.saveSubscription({
-      ...payroll,
-      digestConfig: { ...defaultDigest, windowType: 'CRON', cron: '* * * * *' },
-    })
-    const data = { ...sample(eventTypes.org), departmentCode: 'DEPT-CRON' }
-    const { eventId } = engine.publishEvent({ eventType: eventTypes.org, data })
-    const delivery = () => engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(eventId))!
-    advance(59000)
-    expect(delivery()).toMatchObject({ deliveryStatus: 'PENDING', attempts: [] })
-    advance(1000)
-    expect(delivery()).toMatchObject({
-      deliveryStatus: 'DELIVERED',
-      attempts: [{ httpStatus: 202 }],
-      deliveredPayloadSnapshot: { count: 1, events: [{ id: eventId, data }] },
-    })
-  })
   it.each([undefined, '', null])('omits a cleared webhook timeout of %s', (timeout) => {
     const { engine } = setup()
     const sub = engine.getSnapshot().subscriptions.find((row) => row.id === 'sub-approval')!
@@ -349,6 +283,49 @@ describe('persisted mock control plane', () => {
     engine.saveSubscription({ ...sub, sinkConfig })
     const saved = engine.getSnapshot().subscriptions.find((row) => row.id === sub.id)!
     expect(saved.sinkConfig).toStrictEqual({ url: sub.sinkConfig.url, method: 'POST' })
+  })
+  it('issues API keys only for passive sources', () => {
+    const { engine } = setup()
+    const { sources } = engine.getSnapshot()
+    expect(sourcePlugins.feishu_ws.mode).toBe('active')
+    expect(sourcePlugins.feishu_ws.endpoint).toBeUndefined()
+    expect(sources.find((s) => s.code === 'ec-core')?.apiKeyPrefix).toMatch(/^hrmc_src_/)
+    expect(sources.find((s) => s.code === 'agent-aira')?.apiKeyPrefix).toMatch(/^hrmc_src_/)
+    expect(sources.find((s) => s.code === 'feishu-hr')?.apiKeyPrefix).toBeUndefined()
+    expect(() => engine.rotateKey('feishu-hr', 'source')).toThrow(
+      expect.objectContaining({ code: 'INVALID_PLUGIN' })
+    )
+  })
+  it.each([
+    { plugin: 'http_push', path: '/api/v1/events/publish', authHint: 'Authorization: Bearer <API Key>', config: {} },
+    { plugin: 'mcp', path: '/mcp', authHint: 'Authorization: Bearer <API Key>（Streamable HTTP）', config: undefined },
+  ] as const)('exposes a fixed endpoint and saves empty config for $plugin', ({ plugin, path, authHint, config }) => {
+    const { engine, storage } = setup()
+    const descriptor = sourcePlugins[plugin]
+    expect(descriptor.mode).toBe('passive')
+    expect(descriptor.configSchema.properties).toStrictEqual({})
+    expect(descriptor.endpoint).toStrictEqual({ method: 'POST', path, authHint })
+    const seeded = engine.getSnapshot().sources.find((s) => s.pluginType === plugin)!
+    expect(seeded.config).toStrictEqual({})
+
+    const input: EventSource = {
+      id: '',
+      code: 'new-source',
+      name: '新事件源',
+      sourceKind: seeded.sourceKind,
+      pluginType: plugin,
+      status: 'ENABLED',
+      config: config as JsonObject,
+    }
+    const key = engine.saveSource(input)
+    expect(key).toMatch(/^hrmc_src_/)
+    const saved = new MockEngine(storage).getSnapshot().sources.find((s) => s.code === input.code)!
+    expect(saved.config).toStrictEqual({})
+    expect(saved.apiKeyPrefix).toBe(key?.slice(0, 15))
+    expect(engine.saveSource(saved)).toBeUndefined()
+    expect(() => engine.saveSource({ ...saved, config: { path: '/custom' } })).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG' })
+    )
   })
   it('validates schema versions and source credentials, persists only masked credentials', () => {
     const { engine, contents } = setup()
@@ -361,5 +338,29 @@ describe('persisted mock control plane', () => {
     const key = engine.rotateKey('ec-core', 'source')
     expect(contents.get(STORAGE_KEY)).not.toContain('sample-private-value')
     expect(contents.get(STORAGE_KEY)).not.toContain(key)
+  })
+  it('supports custom Chinese business-domain tags on event definitions and MCP catalog filtering', () => {
+    const { engine } = setup()
+    engine.saveDefinition({
+      eventType: 'ec.performance.review.started',
+      name: '绩效考核启动',
+      sourceCode: 'ec-core',
+      category: '  绩效考核  ',
+      validationMode: 'STRICT',
+      description: '季度绩效考核周期开始时触发。',
+    })
+    const created = engine.getSnapshot().definitions.find((d) => d.eventType === 'ec.performance.review.started')
+    expect(created?.category).toBe('绩效考核')
+    expect(engine.callTool('agent-it', 'list_event_catalog', { category: '绩效考核' })).toHaveLength(1)
+    expect(() =>
+      engine.saveDefinition({
+        eventType: 'ec.performance.review.empty',
+        name: '空业务域测试',
+        sourceCode: 'ec-core',
+        category: '   ',
+        validationMode: 'STRICT',
+        description: '验证空白业务域被拒绝。',
+      })
+    ).toThrow(expect.objectContaining({ code: 'INVALID_CATEGORY' }))
   })
 })

@@ -25,17 +25,9 @@ export interface ApiFailure {
 }
 export type BatchPublishResult = ({ ok: true; result: PublishResult } | ({ ok: false } & ApiFailure))[]
 export interface TraceResponse {
-  correlationId: string
+  traceId: string
   instances: EventInstance[]
   deliveries: Delivery[]
-}
-export interface CallbackRequest {
-  status: 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
-  summary?: JsonObject
-}
-export interface CallbackResult {
-  deliveryId: string
-  callbackStatus: CallbackRequest['status']
 }
 
 // The browser adapter maintains the same normalized read cache for every page.
@@ -47,7 +39,6 @@ export interface ApiClient {
   saveSource(input: EventSource): Promise<string | undefined>
   deleteSource(code: string): Promise<void>
   toggleSource(code: string): Promise<void>
-  testSource(code: string): Promise<string>
   rotateKey(code: string, kind: CredentialKind): Promise<string>
   saveDefinition(input: DefinitionInput): Promise<void>
   publishVersion(type: string, schema: Schema, sample: JsonObject, changelog: string): Promise<string>

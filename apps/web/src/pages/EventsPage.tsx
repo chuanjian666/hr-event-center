@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Drawer, Form, Input, Popconfirm, Select, Space, Tabs } from 'antd'
+import { Alert, AutoComplete, Button, Drawer, Form, Input, Popconfirm, Select, Space, Tabs } from 'antd'
 import {
   DatabaseOutlined,
   ExperimentOutlined,
@@ -27,6 +27,7 @@ import {
   Label,
   Section,
   errorText,
+  labeledOpts,
   opts,
   parseObject,
   pretty,
@@ -63,7 +64,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
         data: parseObject(raw),
         subject,
         idempotencyKey: key.trim() || undefined,
-        causationId: parent.trim() || undefined,
+        parentId: parent.trim() || undefined,
       }
       setResult(await apiClient.dryRun(input))
       if (send) setSent(await apiClient.publishEvent(input))
@@ -100,7 +101,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
         </label>
       </div>
       <label>
-        父事件 · causationId
+        父事件 · parentid
         <Input
           placeholder="选填，输入 evt_… 继承链路"
           value={parent}
@@ -248,11 +249,12 @@ export function EventsPage() {
   const [editing, setEditing] = useState<EventDefinition | 'new'>()
   const [form] = Form.useForm<DefinitionInput>()
   const act = useAction()
+  const categories = [...new Set(definitions.map((d) => d.category).filter(Boolean))]
   function edit(d?: EventDefinition) {
     form.resetFields()
     form.setFieldsValue(
       d ?? {
-        category: 'onboarding',
+        category: '',
         validationMode: 'STRICT',
         sourceCode: sources[0].code,
       }
@@ -286,14 +288,14 @@ export function EventsPage() {
                 <DataTable
                   rows={definitions}
                   filter={{
-                    label: '全部业务分类',
-                    values: [...new Set(definitions.map((d) => d.category))],
+                    label: '全部业务域',
+                    values: categories,
                     get: (r) => r.category,
                   }}
                   columns={[
                     { title: '事件名称 / 类型', render: (_, r) => <Label name={r.name} code={r.eventType} /> },
                     { title: '所属事件源', dataIndex: 'sourceCode' },
-                    { title: '分类', dataIndex: 'category' },
+                    { title: '业务域', dataIndex: 'category' },
                     { title: '版本', dataIndex: 'activeSchemaVersion' },
                     { title: '校验', render: (_, r) => <StatusBadge value={r.validationMode} /> },
                     {
@@ -405,11 +407,23 @@ export function EventsPage() {
           <Form.Item label="事件源" name="sourceCode" rules={required}>
             <Select options={opts(sources.map((s) => s.code))} disabled={editing !== 'new'} />
           </Form.Item>
-          <Form.Item label="分类" name="category" rules={required}>
-            <Select options={opts(['onboarding', 'approval', 'org', 'agent_derived'])} />
+          <Form.Item
+            label="业务域"
+            name="category"
+            rules={[{ required: true, whitespace: true, message: '请选择或输入业务域' }]}
+          >
+            <AutoComplete
+              options={opts(categories)}
+              placeholder="选择已有业务域，或直接输入新标签（如 入职管理、绩效考核）"
+              filterOption={(input, option) =>
+                String(option?.label ?? '')
+                  .toLowerCase()
+                  .includes(input.trim().toLowerCase())
+              }
+            />
           </Form.Item>
           <Form.Item label="校验模式" name="validationMode">
-            <Select options={opts(['STRICT', 'WARN', 'NONE'])} />
+            <Select options={labeledOpts(['STRICT', 'WARN', 'NONE'])} />
           </Form.Item>
         </Form>
       </Drawer>

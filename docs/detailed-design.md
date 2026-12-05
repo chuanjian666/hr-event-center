@@ -1,17 +1,17 @@
-# HR 消息/事件中心详细设计文档（v2.1 · DDL · OpenAPI · MCP）
+# HR 事件中心详细设计文档（v2.1 · DDL · OpenAPI · MCP）
 
 > 配套架构文档：[architecture.md](./architecture.md)  
 > 适用技术栈：TypeScript (Fastify) + PostgreSQL 16 + `pg-boss` + React 18 (AntD) + `@modelcontextprotocol/sdk`  
-> 当前范围聚焦：事件源内置 **HTTP Push / 飞书长连接 / MCP**（Kafka 暂不实现）；订阅投递仅实现 **HTTP Webhook**；暂不做事件敏感等级、字段脱敏裁剪及灰度影子模式。
+> 当前范围聚焦：定位为纯粹的事件总线与路由中心，仅关注事件契约、路由扇出与投递送达状态；事件源内置 **HTTP Push / 飞书长连接 / MCP**（Kafka 暂不实现）；每个命中的订阅通过 **HTTP Webhook** 实时接收单条事件；MCP 仅面向 `AGENT` 开放 `catalog:read` 与 `event:publish`；暂不做订阅级 Digest 窗口聚合、事件敏感等级、字段脱敏裁剪、灰度影子模式、Agent 异步结果回调及面向消费者的历史查询接口。
 
 ---
 
 ## 一、PostgreSQL 16 数据库 DDL 设计
 
 ### 1.1 设计说明
-- **单库承载**：业务元数据、事件实体（`JSONB`）、投递与回调轨迹、聚合批次均存于 `public` schema；轻量异步队列由 `pg-boss` 自动管理于独立的 `pgboss` schema，零外部队列依赖。
+- **单库承载**：业务元数据、事件实体（`JSONB`）与投递轨迹均存于 `public` schema；轻量异步队列由 `pg-boss` 自动管理于独立的 `pgboss` schema，零外部队列依赖。
 - **敏感配置隔离**：所有连接密钥/Token 均分为 `*_public`（明文 `JSONB`，供列表展示和检索）与 `*_encrypted`（应用层 AES-256-GCM 加密密文），避免凭证泄露。
-- **ID 规范**：核心配置表使用 `UUID`；高频追踪对象（事件实例、投递单、批次）使用带业务前缀的 **ULID**（如 `evt_01J...`、`dlv_01J...`、`bat_01J...`），兼具全局唯一、时间有序与排障可读性。
+- **ID 规范**：核心配置表使用 `UUID`；高频追踪对象（事件实例、投递单）使用带业务前缀的 **ULID**（如 `evt_01J...`、`dlv_01J...`），兼具全局唯一、时间有序与排障可读性。
 
 ### 1.2 完整建表 SQL
 
@@ -47,7 +47,6 @@ CREATE TABLE event_sources (
   inbound_signing_secret_enc    TEXT,                                 -- 可选：入站 Webhook 验签密钥（加密）
   status                        VARCHAR(24) NOT NULL DEFAULT 'ENABLED'
                                 CHECK (status IN ('ENABLED', 'DISABLED', 'ERROR')),
-  last_health_check_at          TIMESTAMPTZ,
   last_error                    TEXT,
   created_by                    VARCHAR(64) NOT NULL DEFAULT 'system',
   created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -66,7 +65,7 @@ CREATE TABLE event_definitions (
   event_type                    VARCHAR(128) NOT NULL UNIQUE,         -- 规范：<域>.<模块>.<动作>，如 ec.onboarding.milestone.reminder
   name                          VARCHAR(128) NOT NULL,                -- 中文名：员工入职周期提醒
   description                   TEXT NOT NULL DEFAULT '',             -- 详细业务语义（供管理台与 LLM/Agent 理解）
-  category                      VARCHAR(64) NOT NULL DEFAULT 'general', -- onboarding / approval / org / agent_derived
+  category                      VARCHAR(64) NOT NULL,                 -- 自由业务域标签（支持中文），如 入职管理 / 审批流程 / 组织人事 / Agent 派生
   source_id                     UUID REFERENCES event_sources(id) ON DELETE RESTRICT, -- 主归属事件源（可空表示允许跨源发布）
   active_schema_version         VARCHAR(32) NOT NULL DEFAULT 'v1',
   validation_mode               VARCHAR(16) NOT NULL DEFAULT 'STRICT'
@@ -115,7 +114,7 @@ CREATE TABLE event_consumers (
   signing_secret_encrypted      TEXT NOT NULL,                        -- 出站 Webhook HMAC-SHA256 签名密钥
   mcp_api_key_hash              VARCHAR(128),                         -- 仅 AGENT 类型：调用内置 MCP Server 的凭证哈希
   mcp_api_key_prefix            VARCHAR(16),                          -- 仅 AGENT 类型
-  mcp_scopes                    TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[], -- 仅 AGENT 类型：catalog:read / event:publish / history:read / delivery:callback
+  mcp_scopes                    TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[], -- 仅 AGENT 类型：catalog:read / event:publish
   rate_limit_per_min            INT NOT NULL DEFAULT 120 CHECK (rate_limit_per_min > 0),
   status                        VARCHAR(24) NOT NULL DEFAULT 'ACTIVE'
                                 CHECK (status IN ('ACTIVE', 'SUSPENDED')),
@@ -141,10 +140,6 @@ CREATE TABLE event_subscriptions (
   sink_config_public            JSONB NOT NULL DEFAULT '{}'::jsonb,   -- 如 {"url": "https://aira.internal/events", "method": "POST", "timeout": 8000}
   sink_config_encrypted         TEXT,                                 -- 如自定义 Authorization Header / Token
   filter_expr                   TEXT,                                 -- CEL 过滤表达式，如 data.milestone == 'DAY_1'
-  delivery_mode                 VARCHAR(16) NOT NULL DEFAULT 'REALTIME'
-                                CHECK (delivery_mode IN ('REALTIME', 'DIGEST')),
-  digest_config                 JSONB,
-                                -- {"windowType":"INTERVAL"|"CRON", "intervalSeconds":600, "cron":"0 9 * * *", "groupBy":"data.milestone", "maxBatchSize":100}
   retry_policy                  JSONB NOT NULL DEFAULT '{"maxAttempts":5,"initialDelaySec":10,"backoffMultiplier":3,"timeoutMs":8000}'::jsonb,
   status                        VARCHAR(24) NOT NULL DEFAULT 'ACTIVE'
                                 CHECK (status IN ('PENDING_APPROVAL', 'ACTIVE', 'PAUSED', 'REJECTED')),
@@ -172,8 +167,8 @@ CREATE TABLE event_instances (
   source_id                     UUID NOT NULL REFERENCES event_sources(id),
   source_code                   VARCHAR(64) NOT NULL,
   subject                       VARCHAR(255),                         -- 业务主体标识，如 emp:E100234 / batch:20261205
-  correlation_id                VARCHAR(64) NOT NULL,                 -- 全链路追踪 ID
-  causation_id                  VARCHAR(64) REFERENCES event_instances(id), -- 父事件 ID（根事件为 NULL）
+  trace_id                      VARCHAR(64) NOT NULL,                 -- 全链路追踪 ID
+  parent_id                     VARCHAR(64) REFERENCES event_instances(id), -- 父事件 ID（根事件为 NULL）
   hop_count                     INT NOT NULL DEFAULT 0 CHECK (hop_count >= 0),
   idempotency_key               VARCHAR(255),
   payload                       JSONB NOT NULL,                       -- CloudEvents data
@@ -193,61 +188,19 @@ CREATE UNIQUE INDEX uq_event_instances_idempotency
   WHERE idempotency_key IS NOT NULL AND is_replay = FALSE;
 
 CREATE INDEX idx_event_instances_type_received ON event_instances (event_type, received_at DESC);
-CREATE INDEX idx_event_instances_correlation ON event_instances (correlation_id, received_at ASC);
+CREATE INDEX idx_event_instances_trace ON event_instances (trace_id, received_at ASC);
 CREATE INDEX idx_event_instances_subject ON event_instances (subject, received_at DESC) WHERE subject IS NOT NULL;
 CREATE INDEX idx_event_instances_payload_gin ON event_instances USING GIN (payload jsonb_path_ops);
 
 -- ============================================================================
--- 7. Digest 聚合批次表 (digest_batches) & 批次事件关联表 (digest_batch_events)
--- ============================================================================
-CREATE TABLE digest_batches (
-  id                            VARCHAR(64) PRIMARY KEY,              -- bat_<ULID>
-  subscription_id               UUID NOT NULL REFERENCES event_subscriptions(id) ON DELETE CASCADE,
-  group_key                     VARCHAR(255) NOT NULL DEFAULT 'default',
-  window_start                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  window_end                    TIMESTAMPTZ NOT NULL,                 -- 计划刷出投递时间
-  event_count                   INT NOT NULL DEFAULT 0,
-  status                        VARCHAR(24) NOT NULL DEFAULT 'OPEN'
-                                CHECK (status IN ('OPEN', 'FLUSHING', 'DELIVERED', 'FAILED')),
-  created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- 同一订阅 + 分组键同一时刻最多存在一个 OPEN 窗口，保证并发原子写入
-CREATE UNIQUE INDEX uq_digest_batches_open
-  ON digest_batches (subscription_id, group_key)
-  WHERE status = 'OPEN';
-
-CREATE INDEX idx_digest_batches_due ON digest_batches (window_end) WHERE status = 'OPEN';
-CREATE TRIGGER trg_digest_batches_updated_at BEFORE UPDATE ON digest_batches
-  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-CREATE TABLE digest_batch_events (
-  batch_id                      VARCHAR(64) NOT NULL REFERENCES digest_batches(id) ON DELETE CASCADE,
-  event_instance_id             VARCHAR(64) NOT NULL REFERENCES event_instances(id) ON DELETE CASCADE,
-  added_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (batch_id, event_instance_id)
-);
-
-CREATE INDEX idx_digest_batch_events_event ON digest_batch_events (event_instance_id);
-
--- ============================================================================
--- 8. 订阅投递单表 (event_deliveries) & 单次尝试明细表 (event_delivery_attempts)
+-- 7. 订阅投递单表 (event_deliveries) & 单次尝试明细表 (event_delivery_attempts)
 -- ============================================================================
 CREATE TABLE event_deliveries (
   id                            VARCHAR(64) PRIMARY KEY,              -- dlv_<ULID>
   subscription_id               UUID NOT NULL REFERENCES event_subscriptions(id) ON DELETE CASCADE,
-  event_instance_id             VARCHAR(64) REFERENCES event_instances(id) ON DELETE CASCADE, -- REALTIME 时必填
-  digest_batch_id               VARCHAR(64) REFERENCES digest_batches(id) ON DELETE CASCADE,  -- DIGEST 时必填
-  delivery_mode                 VARCHAR(16) NOT NULL CHECK (delivery_mode IN ('REALTIME', 'DIGEST')),
+  event_instance_id             VARCHAR(64) NOT NULL REFERENCES event_instances(id) ON DELETE CASCADE,
   delivery_status               VARCHAR(24) NOT NULL DEFAULT 'PENDING'
                                 CHECK (delivery_status IN ('PENDING', 'FILTERED_OUT', 'DELIVERED', 'RETRYING', 'FAILED', 'DLQ')),
-  callback_status               VARCHAR(24) NOT NULL DEFAULT 'NONE'
-                                CHECK (callback_status IN ('NONE', 'ACCEPTED', 'PROCESSING', 'SUCCEEDED', 'FAILED')),
-  callback_token_hash           VARCHAR(128),                         -- 下游 Agent 异步回写令牌哈希
-  callback_expires_at           TIMESTAMPTZ,
-  callback_summary              JSONB,                                -- Agent 回写的结构化处理摘要
-  callback_received_at          TIMESTAMPTZ,
   delivered_payload_snapshot    JSONB,                                -- 实际出站报文快照（用于排障审计）
   attempt_count                 INT NOT NULL DEFAULT 0,
   max_attempts                  INT NOT NULL DEFAULT 5,
@@ -256,14 +209,10 @@ CREATE TABLE event_deliveries (
   last_error                    TEXT,
   last_latency_ms               INT,
   created_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  CHECK (
-    (delivery_mode = 'REALTIME' AND event_instance_id IS NOT NULL AND digest_batch_id IS NULL) OR
-    (delivery_mode = 'DIGEST'   AND digest_batch_id IS NOT NULL)
-  )
+  updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_deliveries_event ON event_deliveries (event_instance_id) WHERE event_instance_id IS NOT NULL;
+CREATE INDEX idx_deliveries_event ON event_deliveries (event_instance_id);
 CREATE INDEX idx_deliveries_sub_status ON event_deliveries (subscription_id, delivery_status, created_at DESC);
 CREATE INDEX idx_deliveries_dlq ON event_deliveries (created_at DESC) WHERE delivery_status = 'DLQ';
 CREATE TRIGGER trg_event_deliveries_updated_at BEFORE UPDATE ON event_deliveries
@@ -283,7 +232,7 @@ CREATE TABLE event_delivery_attempts (
 CREATE INDEX idx_delivery_attempts_delivery ON event_delivery_attempts (delivery_id, attempt_no);
 
 -- ============================================================================
--- 9. 管理后台审计日志表 (audit_logs)
+-- 8. 管理后台审计日志表 (audit_logs)
 -- ============================================================================
 CREATE TABLE audit_logs (
   id                            BIGSERIAL PRIMARY KEY,
@@ -306,7 +255,6 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 - **Base URL**：`/api/v1`
 - **鉴权方式**：
   - 数据面发布接口：`Authorization: Bearer <source_api_key>`
-  - Agent 异步回写接口：`Authorization: Bearer <callback_token>`（单次投递签发，默认有效期 24h）
   - 管理台控制面接口：企业 SSO / JWT Bearer Token
 - **统一错误体**：
 ```json
@@ -322,15 +270,15 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 
 ---
 
-### 2.2 数据面 API（事件发布、外部 Webhook 接入与 Agent 回调）
+### 2.2 数据面 API（事件发布与外部 Webhook 接入）
 
 #### 1) 发布单个事件：`POST /api/v1/events/publish`
 - **适用方**：EC 员工中心、其他内部业务系统、上游 Agent（HTTP 模式）。
 - **请求头**：
   - `Authorization: Bearer hrmc_src_xxx`
   - `Idempotency-Key: ec:onboarding:reminder:2026-12-05:DAY_90`（推荐，防重复发布）
-  - `X-Correlation-Id: corr_xxx`（可选，Agent 派生事件时传递）
-  - `X-Causation-Id: evt_xxx`（可选，记录父事件 ID，中心自动校验防死循环）
+  - `X-Trace-Id: trace_xxx`（可选，Agent 派生事件时传递）
+  - `X-Parent-Id: evt_xxx`（可选，记录父事件 ID，中心自动校验防死循环）
 - **请求体**：
 ```json
 {
@@ -357,7 +305,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 ```json
 {
   "eventId": "evt_01JFQ8X9K2M3N4P5Q6R7S8T9",
-  "correlationId": "corr_01JFQ8X9K2M3N4P5Q6R7S8T9",
+  "traceId": "trace_01JFQ8X9K2M3N4P5Q6R7S8T9",
   "hopCount": 0,
   "deduplicated": false,
   "validationStatus": "VALID",
@@ -372,23 +320,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 #### 2) 批量发布事件：`POST /api/v1/events/publish:batch`
 - 单次最多 100 条，请求体 `{ "events": [ ... ] }`，支持部分成功返回逐条结果数组。
 
-#### 3) Agent 异步处理结果回写：`POST /api/v1/deliveries/{deliveryId}/callback`
-- **适用方**：Aira 等下游 AI Agent 在完成异步聚合/推理后回写状态。
-- **请求头**：`Authorization: Bearer <X-HRMC-Callback-Token>`
-- **请求体**：
-```json
-{
-  "status": "SUCCEEDED",
-  "summary": {
-    "message": "已按 HRBP 聚合 12 名 90 天转正提醒，成功推送 3 位 HRBP",
-    "notifiedHrbpCount": 3,
-    "derivedEventIds": ["evt_01JFQ9ABC..."]
-  }
-}
-```
-- **响应（`200 OK`）**：`{ "deliveryId": "dlv_...", "callbackStatus": "SUCCEEDED" }`
-
-#### 4) 外部 Webhook 事件源统一入口：`POST /api/v1/ingest/webhooks/{sourceCode}`
+#### 3) 外部 Webhook 事件源统一入口：`POST /api/v1/ingest/webhooks/{sourceCode}`
 - 供非长连接模式的外部 SaaS（如飞书 Webhook 模式、Jira、GitHub）回调，交由对应 `EventSourcePlugin` 完成验签、解密与归一化。
 
 ---
@@ -400,39 +332,19 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 #### 标准出站请求头
 | Header | 说明 | 示例 |
 | :--- | :--- | :--- |
-| `Content-Type` | 统一 JSON 编码 | `application/cloudevents+json`（实时）/ `application/json`（聚合） |
+| `Content-Type` | 统一 JSON 编码 | `application/cloudevents+json` |
 | `X-HRMC-Delivery-Id` | 本次投递单 ID（下游幂等推荐） | `dlv_01JFQ8Y1...` |
-| `X-HRMC-Event-Id` | 事件唯一 ID（实时模式） | `evt_01JFQ8X9...` |
+| `X-HRMC-Event-Id` | 事件唯一 ID | `evt_01JFQ8X9...` |
 | `X-HRMC-Event-Type` | 事件类型 | `ec.onboarding.milestone.reminder` |
 | `X-HRMC-Timestamp` | Unix 秒级时间戳（防重放，建议校验 5 分钟内） | `1796432400` |
 | `X-HRMC-Signature` | 签名：`v1=<hex(HMAC-SHA256(secret, timestamp + "." + rawBody))>` | `v1=9f8e7d...` |
 | `X-HRMC-Attempt` | 当前第几次尝试 | `1` |
-| `X-HRMC-Callback-Url` | Agent 异步结果回写地址 | `https://events.hr.internal/api/v1/deliveries/dlv_.../callback` |
-| `X-HRMC-Callback-Token` | 单次投递回写短期 Token | `cbk_...` |
 
-#### 实时投递报文体（`REALTIME`）
+#### 单事件投递报文体
 即标准 CloudEvents 1.0 JSON（见架构文档 3.2 节），直接透传经 Schema 校验后的完整事件 `data`。
 
-#### 聚合批次报文体（`DIGEST`）
-```json
-{
-  "specversion": "1.0",
-  "mode": "DIGEST",
-  "batchId": "bat_01JFQ900...",
-  "eventType": "feishu.hr.employee.changed",
-  "groupKey": "DEPT_TECH_01",
-  "windowStart": "2026-12-05T09:00:00+08:00",
-  "windowEnd": "2026-12-05T18:00:00+08:00",
-  "count": 2,
-  "events": [
-    { "id": "evt_1...", "time": "...", "data": { "...": "..." } },
-    { "id": "evt_2...", "time": "...", "data": { "...": "..." } }
-  ]
-}
-```
-
 #### 下游响应约定
-- `200` / `201` / `202` / `204`：视为投递成功（推荐 Agent 接收入队后立即返回 `202 Accepted`）；
+- `200` / `201` / `202` / `204`：视为投递成功（`DELIVERED`，事件中心不托管下游任务执行状态，推荐 Agent 接收入队后立即返回 `202 Accepted`）；
 - `408` / `429` / `5xx` / 网络超时：触发指数退避重试，超过 `maxAttempts` 进入 `DLQ`；
 - `400` / `401` / `403` / `404`：默认判定为配置或契约错误，不重试直接入 `DLQ` 并告警。
 
@@ -446,20 +358,19 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | | `GET /api/v1/plugins/sinks` | 返回所有已注册投递端插件及其 `configSchema` |
 | **事件源管理** | `GET / POST /api/v1/sources` | 查询列表 / 创建事件源（自动签发 `apiKey`，仅创建时明文展示一次） |
 | | `PATCH / DELETE /api/v1/sources/{id}` | 更新配置 / 删除 |
-| | `POST /api/v1/sources/{id}/test` | 调用插件 `testConnection()` 校验飞书凭证连通性 |
 | | `POST /api/v1/sources/{id}/toggle` | 热启用 / 热停用事件源实例（动态启停飞书 WS 长连接） |
 | **事件与 Schema** | `GET / POST /api/v1/events` | 查询事件目录 / 新建事件定义（同时创建 `v1` Schema） |
 | | `GET / PATCH /api/v1/events/{id}` | 查看详情（含历史 Schema 版本）/ 更新校验策略、语义说明 |
 | | `POST /api/v1/events/{id}/schemas` | 发布新版本 JSON Schema（如 `v2`）并切换生效版本 |
 | | `POST /api/v1/events/{id}/playground` | **在线调试**：校验报文、预览命中的订阅列表，可选真实发送 |
-| **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与业务服务（`SERVICE`）；`mcpScopes` 与 MCP Key 仅对 `AGENT` 生效 |
+| **消费者管理** | `GET / POST / PATCH /api/v1/consumers` | 注册/管理 Agent 与服务（`SERVICE`）；`mcpScopes` 与 MCP Key 仅对 `AGENT` 生效 |
 | | `POST /api/v1/consumers/{id}/rotate-secret` | 轮换 Webhook 签名密钥或 MCP API Key |
-| **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（HTTP Webhook 接收端、CEL 过滤、实时/Digest 聚合与重试策略） |
+| **订阅管理** | `GET / POST / PATCH /api/v1/subscriptions` | 配置订阅（HTTP Webhook 接收端、CEL 过滤与重试策略） |
 | | `POST /api/v1/subscriptions/preview-filter` | 在线输入 CEL 表达式 + 示例 Payload，即时返回过滤布尔结果 |
 | | `POST /api/v1/subscriptions/{id}/approve` | 待审批订阅通过 / 拒绝 |
 | | `POST /api/v1/subscriptions/{id}/pause` / `resume` | 暂停 / 恢复投递 |
-| **追踪与重放** | `GET /api/v1/instances` | 按 `eventType`、`sourceCode`、`subject`、`correlationId`、时间范围分页检索 |
-| | `GET /api/v1/instances/{eventId}/trace` | 返回基于 `correlationId` 的**跨系统/跨多 Agent 传播链路树**与投递/回调明细 |
+| **追踪与重放** | `GET /api/v1/instances` | 按 `eventType`、`sourceCode`、`subject`、`traceId`、时间范围分页检索 |
+| | `GET /api/v1/instances/{eventId}/trace` | 返回基于 `traceId` 的**跨系统/跨多 Agent 传播链路树**与投递明细 |
 | | `GET /api/v1/deliveries` | 按状态（如 `DLQ`、`FAILED`）或订阅筛选投递列表及尝试明细 |
 | | `POST /api/v1/deliveries/{deliveryId}/retry` | 单条失败/DLQ 投递立即重试 |
 | | `POST /api/v1/events/replay` | 按事件 ID 列表或时间范围 + 指定订阅批量重放 |
@@ -472,8 +383,8 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 - **传输协议**：MCP over **Streamable HTTP**，挂载于同一后端服务的 `POST /mcp`（与 Fastify 同进程运行，零额外部署）。
 - **身份与权限**：
   - Agent 通过 `Authorization: Bearer <consumer_mcp_api_key>` 接入；
-  - 严格校验 `event_consumers.mcp_scopes`（`catalog:read`、`event:publish`、`history:read`、`delivery:callback`）；
-  - 所有 MCP 调用均记录审计日志，且 `query_event_history` **仅返回该 Agent 有权限订阅且命中其过滤条件的事件**，防止越权访问未订阅的 HR 事件。
+  - 严格校验 `event_consumers.mcp_scopes`（仅 `catalog:read`、`event:publish` 两项，且仅对 `AGENT` 类型生效）；
+  - 所有 MCP 调用均记录审计日志。
 
 ### 3.2 MCP Resources（只读事件目录上下文）
 
@@ -482,7 +393,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | `hrmc://catalog/events` | `application/json` | 返回所有 `ACTIVE` 事件的摘要目录（`eventType`、`name`、`description`、`category`） |
 | `hrmc://catalog/events/{eventType}` | `application/json` | 返回指定事件的完整 `jsonSchema` 与 `samplePayload` |
 
-### 3.3 MCP Tools（5 个核心工具）
+### 3.3 MCP Tools（3 个核心工具）
 
 #### Tool 1: `list_event_catalog`
 - **所需权限**：`catalog:read`
@@ -492,7 +403,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 {
   "type": "object",
   "properties": {
-    "category": { "type": "string", "description": "事件分类，如 onboarding / approval / org" },
+    "category": { "type": "string", "description": "业务域标签（支持中文），如 入职管理 / 审批流程 / 组织人事" },
     "keyword": { "type": "string", "description": "按名称或语义描述模糊搜索" }
   }
 }
@@ -516,7 +427,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 
 #### Tool 3: `publish_event`
 - **所需权限**：`event:publish`
-- **用途**：允许上游 Agent（如 Aira）在推理结束后直接发布派生事件给下游其他 Agent 或业务系统。
+- **用途**：允许 Agent 直接发布事件给下游其他 Agent 或业务系统（可选传入 `parentId` 关联上游因果链路）。
 - **输入 Schema**：
 ```json
 {
@@ -527,45 +438,11 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
     "subject": { "type": "string", "description": "业务主体标识，如 emp:E100234" },
     "data": { "type": "object", "description": "必须符合该事件的 JSON Schema" },
     "idempotencyKey": { "type": "string", "description": "幂等键，防止 Agent 重试导致重复发事件" },
-    "causationId": { "type": "string", "description": "触发本次发布的父事件 ID（用于链路追踪与防死循环）" }
+    "parentId": { "type": "string", "description": "触发本次发布的父事件 ID（用于链路追踪与防死循环）" }
   }
 }
 ```
-- **内置保护**：中心根据 `causationId` 自动继承 `correlationId` 并将 `hopCount + 1`；若触发防循环阈值或 Schema 校验失败，返回清晰错误提示供 Agent 自我修正。
-
-#### Tool 4: `query_event_history`
-- **所需权限**：`history:read`
-- **用途**：下游 Agent 处理某项任务时（例如 Aira 收到入职 90 天提醒），主动查询该员工或相关上下文近期发生过的其他事件（如近期飞书请假/绩效反馈事件），增强决策上下文。
-- **输入 Schema**：
-```json
-{
-  "type": "object",
-  "properties": {
-    "eventType": { "type": "string" },
-    "subject": { "type": "string", "description": "如 emp:E100234" },
-    "correlationId": { "type": "string" },
-    "sinceHours": { "type": "integer", "default": 168, "maximum": 720 },
-    "limit": { "type": "integer", "default": 20, "maximum": 50 }
-  }
-}
-```
-- **安全约束**：结果严格按当前 Agent 已生效的订阅范围与 CEL 过滤条件筛选，不允许跨权限读取未订阅的事件。
-
-#### Tool 5: `report_delivery_result`
-- **所需权限**：`delivery:callback`
-- **用途**：下游 Agent 处理完事件后，无需手写 HTTP Callback 客户端，可直接调用本 MCP Tool 回写任务结果，打通管理台可观测闭环。
-- **输入 Schema**：
-```json
-{
-  "type": "object",
-  "required": ["deliveryId", "status"],
-  "properties": {
-    "deliveryId": { "type": "string", "description": "投递请求头中的 X-HRMC-Delivery-Id" },
-    "status": { "type": "string", "enum": ["PROCESSING", "SUCCEEDED", "FAILED"] },
-    "summary": { "type": "object", "description": "结构化处理结果摘要" }
-  }
-}
-```
+- **内置保护**：中心根据 `parentId` 自动继承 `traceId` 并将 `hopCount + 1`；若触发防循环阈值或 Schema 校验失败，返回清晰错误提示供 Agent 自我修正。
 
 ---
 
@@ -583,12 +460,12 @@ hr-message-center/
 │   ├── server/                 # Fastify + Drizzle + pg-boss + MCP Server + Plugins
 │   │   ├── src/
 │   │   │   ├── db/             # Drizzle schema & migrations
-│   │   │   ├── core/           # 事件校验、防死循环、CEL 过滤、Digest 聚合调度、重试引擎
+│   │   │   ├── core/           # 事件校验、防死循环、CEL 过滤、重试引擎
 │   │   │   ├── plugins/
 │   │   │   │   ├── sources/    # http_push / feishu_ws / mcp（接口保留扩展）
 │   │   │   │   └── sinks/      # webhook（当前唯一内置，接口保留扩展）
 │   │   │   ├── routes/         # 数据面 API & 控制面 API
-│   │   │   └── mcp/            # 内置 MCP Server (Resources + 5 Tools)
+│   │   │   └── mcp/            # 内置 MCP Server (Resources + 3 Tools)
 │   └── web/                    # React 18 + Vite + Ant Design 5 + @rjsf/antd
 │       └── src/pages/          # 事件源 / 事件目录与Schema / 消费者与订阅 / 链路追踪与重放
 ├── docker-compose.yml          # 一键启动 PostgreSQL + hr-event-center

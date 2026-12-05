@@ -21,9 +21,7 @@ import {
 const names: Record<ToolName, string> = {
   list_event_catalog: '检索事件目录',
   get_event_schema: '获取参数 Schema',
-  publish_event: '发布派生事件',
-  query_event_history: '查询授权历史',
-  report_delivery_result: '回写投递结果',
+  publish_event: '发布事件',
 }
 function ResourcePreview({ actor, uri }: { actor: string; uri: string }) {
   const { definitions, consumers } = useRuntime()
@@ -63,7 +61,7 @@ export function McpHubPage() {
   const { message } = App.useApp()
   if (!consumer) return <Alert type="info" showIcon message="请先在消费者注册表中注册一个 AGENT 类型的模拟身份。" />
   const actor = consumer.code
-  function demo(t: ToolName, identity: string): JsonObject {
+  function demo(t: ToolName): JsonObject {
     const followup = s.definitions.find((d) => d.eventType === eventTypes.followup)!
     switch (t) {
       case 'list_event_catalog':
@@ -74,26 +72,15 @@ export function McpHubPage() {
         return {
           eventType: followup.eventType,
           subject: 'emp:E100234',
-          causationId: s.instances.find((e) => e.eventType === eventTypes.ec)?.id ?? '',
+          parentId: s.instances.find((e) => e.eventType === eventTypes.ec)?.id ?? '',
           data: activeVersion(followup).samplePayload,
-        }
-      case 'query_event_history':
-        return { sinceHours: 24, limit: 10 }
-      case 'report_delivery_result':
-        return {
-          deliveryId:
-            s.deliveries.find(
-              (d) => d.consumerCode === identity && d.deliveryStatus === 'DELIVERED'
-            )?.id ?? '',
-          status: 'SUCCEEDED',
-          summary: { message: '已完成 HRBP 跟进', notifiedHrbpCount: 3 },
         }
     }
   }
   function choose(t: ToolName, a: string) {
     setTool(t)
     setActor(a)
-    setRaw(pretty(demo(t, a)))
+    setRaw(pretty(demo(t)))
     setResponse(undefined)
   }
   const config = {
@@ -111,7 +98,7 @@ export function McpHubPage() {
     <>
       <Heading
         title="MCP 接入中心"
-        description="以消费者身份模拟 MCP 调用，验证事件权限与 Agent 回写。"
+        description="以 AGENT 身份模拟 MCP 调用，验证事件目录发现与事件发布权限。"
         action={
           <Select
             aria-label="模拟身份"
@@ -142,7 +129,10 @@ export function McpHubPage() {
             <div className="scope-line">
               <span>所需权限</span>
               <code>{toolScopes[tool]}</code>
-              <StatusBadge value={consumer.mcpScopes.includes(toolScopes[tool]) ? 'ACTIVE' : 'SUSPENDED'} />
+              <StatusBadge
+                value={consumer.mcpScopes.includes(toolScopes[tool]) ? 'ACTIVE' : 'SUSPENDED'}
+                label={consumer.mcpScopes.includes(toolScopes[tool]) ? '已授权' : '无权限'}
+              />
             </div>
             <label>
               请求参数
@@ -192,8 +182,8 @@ export function McpHubPage() {
                       void message.info('请先发布一条试用期跟进待办，再载入循环示例。')
                       return
                     }
-                    const args = demo(tool, actor)
-                    args.causationId = parent.id
+                    const args = demo(tool)
+                    args.parentId = parent.id
                     setRaw(pretty(args))
                     setResponse(undefined)
                   }}

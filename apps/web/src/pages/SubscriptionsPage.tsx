@@ -11,7 +11,7 @@ import {
   type Subscription,
 } from '@hrmc/shared'
 import { apiClient, useRuntime } from '../api/client'
-import { defaultDigest, defaultRetry } from '../api/seedData'
+import { defaultRetry } from '../api/seedData'
 import { OneTimeKey } from '../components/OneTimeKey'
 import { SchemaConfigForm } from '../components/SchemaConfigForm'
 import { StatusBadge } from '../components/StatusBadge'
@@ -21,7 +21,7 @@ import {
   errorText,
   Heading,
   Label,
-  opts,
+  labeledOpts,
   required,
   Section,
   useAction,
@@ -87,10 +87,10 @@ function ConsumerForm({ item, close }: { item?: Consumer; close: () => void }) {
         </Form.Item>
         <div className="form-pair">
           <Form.Item name="consumerType" label="类型" rules={required}>
-            <Select options={opts(['AGENT', 'SERVICE'])} />
+            <Select options={labeledOpts(['AGENT', 'SERVICE'])} />
           </Form.Item>
           <Form.Item name="status" label="状态">
-            <Select options={opts(['ACTIVE', 'SUSPENDED'])} />
+            <Select options={labeledOpts(['ACTIVE', 'SUSPENDED'])} />
           </Form.Item>
         </div>
         <Form.Item name="ownerName" label="负责人" rules={required}>
@@ -116,8 +116,6 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
   const [form] = Form.useForm<Subscription>()
   const act = useAction()
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>()
-  const delivery = Form.useWatch('deliveryMode', form)
-  const windowType = Form.useWatch(['digestConfig', 'windowType'], form)
   const eventType = Form.useWatch('eventType', form) ?? item?.eventType ?? s.definitions[0].eventType
   const def = s.definitions.find((d) => d.eventType === eventType)!
   const defaults: Partial<Subscription> = {
@@ -126,8 +124,6 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
     sinkType: 'webhook',
     sinkConfig: configDefaults(sinkPlugins.webhook.configSchema),
     filterExpr: '',
-    deliveryMode: 'REALTIME',
-    digestConfig: defaultDigest,
     retryPolicy: defaultRetry,
   }
   async function trial() {
@@ -164,8 +160,6 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
               id: item?.id ?? '',
               filterExpr: values.filterExpr ?? '',
               status: item?.status ?? 'ACTIVE',
-              digestConfig:
-                values.deliveryMode === 'DIGEST' ? { ...defaultDigest, ...values.digestConfig } : undefined,
             })
             close()
           }, '订阅规则已保存')
@@ -199,34 +193,7 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
           用事件示例试跑
         </Button>
         {feedback && <Alert type={feedback.ok ? 'info' : 'error'} message={feedback.text} showIcon />}
-        <h3>投递与重试</h3>
-        <Form.Item name="deliveryMode" label="投递模式" rules={required}>
-          <Select options={opts(['REALTIME', 'DIGEST'])} />
-        </Form.Item>
-        {delivery === 'DIGEST' && (
-          <div className="form-box">
-            <Form.Item name={['digestConfig', 'windowType']} label="聚合窗口">
-              <Select options={opts(['INTERVAL', 'CRON'])} />
-            </Form.Item>
-            {windowType === 'CRON' ? (
-              <Form.Item name={['digestConfig', 'cron']} label="Cron 表达式（本地时间）" rules={required}>
-                <Input placeholder="0 9 * * *" />
-              </Form.Item>
-            ) : (
-              <Form.Item name={['digestConfig', 'intervalSeconds']} label="窗口间隔（秒）" rules={required}>
-                <InputNumber min={1} precision={0} />
-              </Form.Item>
-            )}
-            <div className="form-pair">
-              <Form.Item name={['digestConfig', 'groupBy']} label="分组键">
-                <Input placeholder="data.departmentCode" />
-              </Form.Item>
-              <Form.Item name={['digestConfig', 'maxBatchSize']} label="最大批次" rules={required}>
-                <InputNumber min={1} precision={0} />
-              </Form.Item>
-            </div>
-          </div>
-        )}
+        <h3>重试策略</h3>
         <div className="form-pair">
           {(
             [
@@ -358,7 +325,6 @@ export function SubscriptionsPage() {
                       ),
                     },
                     { title: '投递端', render: (_, r) => sinkPlugins[r.sinkType].name },
-                    { title: '投递模式', render: (_, r) => <StatusBadge value={r.deliveryMode} /> },
                     { title: '状态', render: (_, r) => <StatusBadge value={r.status} /> },
                     {
                       title: '操作',

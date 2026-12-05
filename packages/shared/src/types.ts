@@ -28,7 +28,6 @@ export interface EventSource {
   pluginType: SourcePlugin
   status: 'ENABLED' | 'DISABLED' | 'ERROR'
   config: JsonObject
-  lastHealthCheckAt?: string
   apiKeyPrefix?: string
 }
 export type ValidationMode = 'STRICT' | 'WARN' | 'NONE'
@@ -53,7 +52,7 @@ export interface EventDefinition {
   dedupWindowSeconds: number
   status: 'ACTIVE' | 'DRAFT' | 'DEPRECATED'
 }
-export const scopes = ['catalog:read', 'event:publish', 'history:read', 'delivery:callback'] as const
+export const scopes = ['catalog:read', 'event:publish'] as const
 export type Scope = (typeof scopes)[number]
 export interface Consumer {
   id: string
@@ -68,13 +67,6 @@ export interface Consumer {
   mcpKeyPrefix?: string
   signingSecretPrefix: string
 }
-export interface DigestConfig {
-  windowType: 'INTERVAL' | 'CRON'
-  intervalSeconds: number
-  cron: string
-  groupBy: string
-  maxBatchSize: number
-}
 export interface Subscription {
   id: string
   name: string
@@ -83,8 +75,6 @@ export interface Subscription {
   sinkType: SinkPlugin
   sinkConfig: JsonObject
   filterExpr: string
-  deliveryMode: 'REALTIME' | 'DIGEST'
-  digestConfig?: DigestConfig
   retryPolicy: { maxAttempts: number; initialDelaySec: number; timeoutMs: number; backoffMultiplier: number }
   status: 'ACTIVE' | 'PAUSED' | 'PENDING_APPROVAL' | 'REJECTED'
 }
@@ -104,13 +94,13 @@ export interface PublishRequest {
   schemaVersion?: string
   subject?: string
   idempotencyKey?: string
-  causationId?: string
-  correlationId?: string
+  parentId?: string
+  traceId?: string
   occurredAt?: string
 }
 export interface PublishResult {
   eventId: string
-  correlationId: string
+  traceId: string
   hopCount: number
   deduplicated: boolean
   validationStatus: ValidationResult['status']
@@ -120,7 +110,7 @@ export interface EventInstance extends PublishRequest {
   id: string
   sourceCode: string
   hopCount: number
-  correlationId: string
+  traceId: string
   schemaVersion: string
   occurredAt: string
   receivedAt: string
@@ -136,31 +126,16 @@ export interface DeliveryAttempt {
   latencyMs: number
   attemptedAt: string
 }
-export type CallbackStatus = 'NONE' | 'ACCEPTED' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED'
 export interface Delivery {
   id: string
   subscriptionId: string
   consumerCode: string
-  eventIds: string[]
-  digestBatchId?: string
-  deliveryMode: Subscription['deliveryMode']
+  eventId: string
   deliveryStatus: 'PENDING' | 'FILTERED_OUT' | 'DELIVERED' | 'RETRYING' | 'FAILED' | 'DLQ'
-  callbackStatus: CallbackStatus
-  callbackSummary?: JsonObject
-  callbackReceivedAt?: string
   deliveredPayloadSnapshot?: JsonObject
   attempts: DeliveryAttempt[]
   lastError?: string
   createdAt: string
-}
-export interface DigestBatch {
-  id: string
-  subscriptionId: string
-  groupKey: string
-  windowStart: string
-  windowEnd: string
-  eventIds: string[]
-  status: 'OPEN' | 'DELIVERED'
 }
 export interface AuditLog {
   id: string
@@ -176,15 +151,12 @@ export interface RuntimeState {
   subscriptions: Subscription[]
   instances: EventInstance[]
   deliveries: Delivery[]
-  batches: DigestBatch[]
   auditLogs: AuditLog[]
 }
 export const toolScopes = {
   list_event_catalog: 'catalog:read',
   get_event_schema: 'catalog:read',
   publish_event: 'event:publish',
-  query_event_history: 'history:read',
-  report_delivery_result: 'delivery:callback',
 } as const
 export type ToolName = keyof typeof toolScopes
 export interface RoutePreview {

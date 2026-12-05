@@ -20,7 +20,7 @@ import {
 import { Link, useNavigate } from 'react-router-dom'
 import { useRuntime } from '../api/client'
 import { DataTable, Heading, Label, Section, timeText } from '../components/ui'
-import { StatusBadge } from '../components/StatusBadge'
+import { StatusBadge, statusLabel } from '../components/StatusBadge'
 import { eventTypes } from '../api/seedData'
 
 export function OverviewPage() {
@@ -54,7 +54,7 @@ export function OverviewPage() {
     {
       label: '活跃事件定义',
       number: s.definitions.filter((e) => e.status === 'ACTIVE').length,
-      detail: new Set(s.definitions.map((d) => d.category)).size + ' 个业务分类',
+      detail: new Set(s.definitions.map((d) => d.category)).size + ' 个业务域',
       icon: <DatabaseOutlined />,
       color: 'blue',
       path: '/events',
@@ -65,7 +65,7 @@ export function OverviewPage() {
       detail:
         'Agent ' +
         agentCount +
-        ' · 业务服务 ' +
+        ' · 服务 ' +
         live.filter((sub) => s.consumers.find((c) => c.code === sub.consumerCode)?.consumerType === 'SERVICE')
           .length,
       icon: <BranchesOutlined />,
@@ -93,17 +93,17 @@ export function OverviewPage() {
   const root = s.instances.find(
     (e) =>
       e.eventType === eventTypes.ec &&
-      s.instances.some((child) => child.causationId === e.id && child.eventType === eventTypes.followup)
+      s.instances.some((child) => child.parentId === e.id && child.eventType === eventTypes.followup)
   )
-  const child = root && s.instances.find((e) => e.causationId === root.id && e.eventType === eventTypes.followup)
-  const callback = s.deliveries.find((d) => d.eventIds.includes(root?.id ?? '') && d.consumerCode === 'agent-aira')
-  const care = s.deliveries.find((d) => d.eventIds.includes(child?.id ?? '') && d.consumerCode === 'agent-care')
+  const child = root && s.instances.find((e) => e.parentId === root.id && e.eventType === eventTypes.followup)
+  const aira = s.deliveries.find((d) => d.eventId === root?.id && d.consumerCode === 'agent-aira')
+  const care = s.deliveries.find((d) => d.eventId === child?.id && d.consumerCode === 'agent-care')
   const nodes = [
     { title: 'EC 员工中心', code: 'ec-core', sub: '根事件 · HOP 0', icon: <BankOutlined />, color: 'blue' },
     {
       title: 'Aira HR Agent',
       code: 'agent-aira',
-      sub: callback?.callbackStatus ?? 'NONE',
+      sub: aira ? statusLabel(aira.deliveryStatus) : '未投递',
       icon: <RobotOutlined />,
       color: 'violet',
     },
@@ -117,7 +117,7 @@ export function OverviewPage() {
     {
       title: '关怀督办 Agent',
       code: 'agent-care',
-      sub: care?.deliveryStatus ?? 'NONE',
+      sub: care ? statusLabel(care.deliveryStatus) : '未投递',
       icon: <BellOutlined />,
       color: 'green',
     },
@@ -250,19 +250,23 @@ export function OverviewPage() {
             {
               title: '命中订阅',
               render: (_, e) =>
-                s.deliveries.filter((d) => d.eventIds.includes(e.id) && d.deliveryStatus !== 'FILTERED_OUT')
+                s.deliveries.filter((d) => d.eventId === e.id && d.deliveryStatus !== 'FILTERED_OUT')
                   .length,
             },
             {
-              title: 'Agent 回调',
-              render: (_, e) => (
-                <StatusBadge
-                  value={
-                    s.deliveries.find((d) => d.eventIds.includes(e.id) && d.callbackStatus !== 'NONE')
-                      ?.callbackStatus ?? 'NONE'
-                  }
-                />
-              ),
+              title: '投递状态',
+              render: (_, e) => {
+                const ds = s.deliveries.filter(
+                  (d) => d.eventId === e.id && d.deliveryStatus !== 'FILTERED_OUT'
+                )
+                if (!ds.length) return <StatusBadge value="NONE" label="无投递" />
+                const status =
+                  ds.find((d) => d.deliveryStatus === 'DLQ' || d.deliveryStatus === 'FAILED')?.deliveryStatus ??
+                  ds.find((d) => d.deliveryStatus === 'PENDING' || d.deliveryStatus === 'RETRYING')
+                    ?.deliveryStatus ??
+                  ds[0].deliveryStatus
+                return <StatusBadge value={status} />
+              },
             },
             { title: '接收时间', render: (_, e) => timeText(e.receivedAt) },
             {

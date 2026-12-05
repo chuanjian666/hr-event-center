@@ -1,13 +1,9 @@
 import {
   activeVersion,
   DomainError,
-  evaluateFilter,
   object,
   toolScopes,
   validatePayload,
-  type CallbackRequest,
-  type CallbackResult,
-  type Consumer,
   type JsonObject,
   type PublishRequest,
   type RuntimeState,
@@ -22,22 +18,8 @@ const inputs: Record<ToolName, Schema> = {
   list_event_catalog: object({ keyword: string, category: string }, []),
   get_event_schema: object({ eventType: string, version: string }, ['eventType']),
   publish_event: object(
-    { eventType: string, data: json, subject: string, causationId: string, idempotencyKey: string },
+    { eventType: string, data: json, subject: string, parentId: string, idempotencyKey: string },
     ['eventType', 'data']
-  ),
-  query_event_history: object(
-    {
-      eventType: string,
-      subject: string,
-      correlationId: string,
-      sinceHours: { type: 'integer', minimum: 1, maximum: 720 },
-      limit: { type: 'integer', minimum: 1, maximum: 50 },
-    },
-    []
-  ),
-  report_delivery_result: object(
-    { deliveryId: string, status: { type: 'string', enum: ['PROCESSING', 'SUCCEEDED', 'FAILED'] }, summary: json },
-    ['deliveryId', 'status']
   ),
 }
 export function catalog(state: RuntimeState, args: JsonObject = {}) {
@@ -56,39 +38,6 @@ export function catalog(state: RuntimeState, args: JsonObject = {}) {
       category,
       activeSchemaVersion,
     }))
-}
-export function queryHistory(state: RuntimeState, consumer: Consumer, args: JsonObject, now: number) {
-  const subs = state.subscriptions.filter((s) => s.status === 'ACTIVE' && s.consumerCode === consumer.code)
-  const rows = []
-  for (const event of state.instances) {
-    if (
-      Date.parse(event.receivedAt) < now - Number(args.sinceHours ?? 168) * 3600000 ||
-      (args.eventType && args.eventType !== event.eventType) ||
-      (args.subject && args.subject !== event.subject) ||
-      (args.correlationId && args.correlationId !== event.correlationId)
-    )
-      continue
-    const matched = subs.some((s) => {
-      if (s.eventType !== event.eventType) return false
-      try {
-        return evaluateFilter(s.filterExpr, event.data)
-      } catch {
-        return false
-      }
-    })
-    if (!matched) continue
-    rows.push({
-      eventId: event.id,
-      eventType: event.eventType,
-      subject: event.subject,
-      occurredAt: event.occurredAt,
-      correlationId: event.correlationId,
-      hopCount: event.hopCount,
-      data: structuredClone(event.data),
-    })
-    if (rows.length >= Number(args.limit ?? 20)) break
-  }
-  return rows
 }
 export function invokeTool(
   state: RuntimeState,
@@ -121,21 +70,6 @@ export function invokeTool(
       if (def.sourceCode !== actor || !state.sources.some((s) => s.code === actor && s.pluginType === 'mcp'))
         throw new DomainError('FORBIDDEN', '该身份无权代表此事件源发布')
       return publish(state, args as unknown as PublishRequest, now)
-    }
-    case 'query_event_history':
-      return queryHistory(state, consumer, args, now)
-    case 'report_delivery_result': {
-      const delivery = requireItem(
-        state.deliveries.find((d) => d.id === args.deliveryId),
-        '投递单不存在'
-      )
-      if (delivery.consumerCode !== actor) throw new DomainError('FORBIDDEN', '只能回写属于当前身份的投递单')
-      if (delivery.deliveryStatus !== 'DELIVERED')
-        throw new DomainError('INVALID_DELIVERY', '仅可回写已送达的投递')
-      delivery.callbackStatus = args.status as CallbackRequest['status']
-      delivery.callbackSummary = structuredClone((args.summary ?? {}) as JsonObject)
-      delivery.callbackReceivedAt = new Date(now).toISOString()
-      return { deliveryId: delivery.id, callbackStatus: delivery.callbackStatus } satisfies CallbackResult
     }
   }
 }

@@ -2,8 +2,11 @@ import { useState, type ReactNode } from 'react'
 import { App, Button, Empty, Input, Popconfirm, Select, Table, type TableProps } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { DomainError, isObject, type JsonObject } from '@hrmc/shared'
+import { statusLabel } from './StatusBadge'
 
 export const opts = (values: readonly string[]) => values.map((value) => ({ value, label: value }))
+export const labeledOpts = (values: readonly string[]) =>
+  values.map((value) => ({ value, label: statusLabel(value) }))
 export const required = [{ required: true, message: '请填写此项' }]
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 export const timeText = (value?: string) =>
@@ -133,7 +136,7 @@ export function DataTable<T extends { id: string }>({
             allowClear
             placeholder={filter.label}
             value={selection}
-            options={opts(filter.values)}
+            options={labeledOpts(filter.values)}
             onChange={setSelection}
             style={{ minWidth: 134 }}
           />

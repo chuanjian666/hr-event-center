@@ -21,10 +21,10 @@ import {
   type ToolName,
 } from '@hrmc/shared'
 import { eventTypes, seedConfiguration } from './seedData'
-import { attempt, definitionOf, id, preview, publish, requireItem, tickDue, windowEnd } from './routing'
+import { attempt, definitionOf, id, preview, publish, requireItem } from './routing'
 import { invokeTool } from './mcp'
 
-export const STORAGE_KEY = 'hrmc.phase1.v4'
+export const STORAGE_KEY = 'hrmc.phase1.v10'
 export type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 export function seedState(now: number): RuntimeState {
   const state = seedConfiguration(now)
@@ -36,7 +36,7 @@ export function seedState(now: number): RuntimeState {
         eventType: type,
         subject: type === eventTypes.org ? 'dept:DEPT-TECH' : 'emp:E100234',
         data: { ...sample, ...changes },
-        causationId: parent,
+        parentId: parent,
       },
       now - minutesAgo * 60000
     )
@@ -54,12 +54,7 @@ export function seedState(now: number): RuntimeState {
   for (let i = 0; i < 3; i++) attempt(failed, now - (42 - i) * 60000, true)
   emit(eventTypes.org, 7)
   const parent = emit(eventTypes.ec, 3, { milestone: 'DAY_90' })
-  const child = emit(eventTypes.followup, 2, {}, parent.eventId)
-  const aira = state.deliveries.find(
-    (d) => d.eventIds.includes(parent.eventId) && d.consumerCode === 'agent-aira'
-  )!
-  aira.callbackSummary = { ...aira.callbackSummary, derivedEventIds: [child.eventId] }
-  tickDue(state, now)
+  emit(eventTypes.followup, 2, {}, parent.eventId)
   return state
 }
 function cleanConfig(schema: Schema, config: JsonObject): JsonObject {
@@ -113,7 +108,6 @@ function readSnapshot(raw: string | null | undefined): RuntimeState | undefined 
       'subscriptions',
       'instances',
       'deliveries',
-      'batches',
       'auditLogs',
     ]
     if (isObject(state) && collections.every((key) => Array.isArray(state[key])))
@@ -176,21 +170,6 @@ export class MockEngine {
   reset() {
     this.persist(seedState(this.clock()))
   }
-  tick() {
-    this.refresh()
-    const now = this.clock()
-    if (
-      this.state.batches.some((b) => b.status === 'OPEN' && Date.parse(b.windowEnd) <= now) ||
-      this.state.deliveries.some(
-        (d) =>
-          d.callbackStatus === 'PROCESSING' &&
-          !d.callbackReceivedAt &&
-          Date.parse(d.attempts.at(-1)!.attemptedAt) + 1200 <= now
-      )
-    ) {
-      this.change((s) => tickDue(s, now))
-    }
-  }
   dryRun(input: PublishRequest) {
     return preview(this.state, input)
   }
@@ -216,12 +195,12 @@ export class MockEngine {
       this.state.instances.find((row) => row.id === eventId),
       '事件实例不存在'
     )
-    const instances = this.state.instances.filter((row) => row.correlationId === event.correlationId)
+    const instances = this.state.instances.filter((row) => row.traceId === event.traceId)
     const ids = new Set(instances.map((row) => row.id))
     return {
-      correlationId: event.correlationId,
+      traceId: event.traceId,
       instances,
-      deliveries: this.state.deliveries.filter((d) => d.eventIds.some((key) => ids.has(key))),
+      deliveries: this.state.deliveries.filter((d) => ids.has(d.eventId)),
     }
   }
   readResource(actor: string, uri: string) {
@@ -248,12 +227,13 @@ export class MockEngine {
         (previous && previous.code !== input.code)
       )
         throw new DomainError('INVALID_CODE', '事件源编码重复或已绑定')
+      const plugin = sourcePlugins[input.pluginType]
       const source = {
         ...input,
         id: input.id || crypto.randomUUID(),
-        config: validatedConfig(sourcePlugins[input.pluginType].configSchema, input.config),
+        config: validatedConfig(plugin.configSchema, input.config ?? {}),
       }
-      const needsKey = ['http_push', 'mcp'].includes(input.pluginType)
+      const needsKey = plugin.mode === 'passive'
       const key = needsKey && !previous?.apiKeyPrefix ? generatedKey('hrmc_src_') : undefined
       source.apiKeyPrefix = needsKey ? (key?.slice(0, 15) ?? previous?.apiKeyPrefix) : undefined
       replace(s.sources, source)
@@ -280,18 +260,6 @@ export class MockEngine {
       item.status = item.status === 'ENABLED' ? 'DISABLED' : 'ENABLED'
     })
   }
-  async testSource(code: string) {
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    return this.change((s) => {
-      const source = requireItem(
-        s.sources.find((row) => row.code === code),
-        '事件源不存在'
-      )
-      validatedConfig(sourcePlugins[source.pluginType].configSchema, source.config)
-      source.lastHealthCheckAt = new Date(this.clock()).toISOString()
-      return sourcePlugins[source.pluginType].name + ' · 模拟握手成功，配置校验通过'
-    })
-  }
   rotateKey(code: string, kind: 'source' | 'mcp' | 'signing') {
     return this.change((s) => {
       const key = generatedKey({ source: 'hrmc_src_', mcp: 'hrmc_mcp_', signing: 'sig_' }[kind])
@@ -300,7 +268,7 @@ export class MockEngine {
           s.sources.find((row) => row.code === code),
           '事件源不存在'
         )
-        if (!['http_push', 'mcp'].includes(source.pluginType))
+        if (sourcePlugins[source.pluginType].mode !== 'passive')
           throw new DomainError('INVALID_PLUGIN', '当前插件无 API Key')
         source.apiKeyPrefix = key.slice(0, 15)
       } else {
@@ -339,14 +307,17 @@ export class MockEngine {
         s.sources.find((row) => row.code === input.sourceCode),
         '事件源不存在'
       )
+      const category = input.category.trim()
+      if (!category) throw new DomainError('INVALID_CATEGORY', '请填写业务域')
+      const normalized = { ...input, category }
       const existing = s.definitions.find((row) => row.eventType === input.eventType)
       if (existing) {
-        Object.assign(existing, input)
+        Object.assign(existing, normalized)
         return
       }
       const schema: Schema = { type: 'object', properties: {} }
       s.definitions.push({
-        ...input,
+        ...normalized,
         id: crypto.randomUUID(),
         activeSchemaVersion: 'v1',
         maxHops: 5,
@@ -390,12 +361,6 @@ export class MockEngine {
         '消费者不存在'
       )
       parseFilter(input.filterExpr)
-      if (input.deliveryMode === 'DIGEST') {
-        const config = input.digestConfig
-        if (!config || config.maxBatchSize < 1 || config.intervalSeconds < 1)
-          throw new DomainError('INVALID_DIGEST', '请填写有效聚合窗口')
-        windowEnd(config, this.clock())
-      }
       const old = s.subscriptions.find((row) => row.id === input.id)
       replace(s.subscriptions, {
         ...structuredClone(input),

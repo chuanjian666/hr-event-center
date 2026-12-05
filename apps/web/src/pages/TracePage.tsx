@@ -1,51 +1,92 @@
 import { useState } from 'react'
 import { Alert, Button, Collapse, Drawer, Empty, Modal, Select, Space, Tabs, Timeline, Tree } from 'antd'
 import type { TreeProps } from 'antd'
-type DataNode = NonNullable<TreeProps['treeData']>[number]
 import { BranchesOutlined, ClockCircleOutlined, HistoryOutlined, WarningOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
-import type { Delivery, EventInstance } from '@hrmc/shared'
+import type { Delivery, EventInstance, RuntimeState } from '@hrmc/shared'
 import { apiClient, useRuntime } from '../api/client'
+import { formatSubject, IdTag } from '../components/IdTag'
 import { JsonCodeBlock } from '../components/JsonCodeBlock'
 import { StatusBadge } from '../components/StatusBadge'
-import { Confirm, DataTable, Heading, Label, Section, opts, timeText, useAction } from '../components/ui'
+import { Confirm, DataTable, Heading, Section, opts, timeText, useAction } from '../components/ui'
+
+type DataNode = NonNullable<TreeProps['treeData']>[number]
+
+function Subject({ value }: { value?: string }) {
+  const display = formatSubject(value)
+  return <span title={value && value !== display ? value : undefined}>{display}</span>
+}
+
+function DeliveryRecipient({ delivery, state }: { delivery: Delivery; state: RuntimeState }) {
+  const sub = state.subscriptions.find((item) => item.id === delivery.subscriptionId)
+  const consumer = state.consumers.find((item) => item.code === delivery.consumerCode)
+  return (
+    <>
+      <strong>{sub?.name ?? delivery.consumerCode}</strong>
+      <span className="muted">{consumer?.name ?? delivery.consumerCode}</span>
+    </>
+  )
+}
+
+function DeliverySummary({ deliveries, compact = false }: { deliveries: Delivery[]; compact?: boolean }) {
+  if (!deliveries.length) return compact ? null : <span className="muted">无匹配订阅</span>
+  const counts = { DLQ: 0, FAILED: 0, PENDING: 0, RETRYING: 0, FILTERED_OUT: 0, DELIVERED: 0 }
+  for (const d of deliveries) counts[d.deliveryStatus]++
+
+  let status: Delivery['deliveryStatus']
+  let detail: string
+  if (counts.DLQ || counts.FAILED) {
+    status = counts.DLQ ? 'DLQ' : 'FAILED'
+    detail = `失败 ${counts.DLQ + counts.FAILED}/${deliveries.length}`
+  } else if (counts.RETRYING || counts.PENDING) {
+    status = counts.RETRYING ? 'RETRYING' : 'PENDING'
+    detail = [
+      counts.RETRYING && `重试中 ${counts.RETRYING}`,
+      counts.PENDING && `待投递 ${counts.PENDING}`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  } else if (counts.FILTERED_OUT === deliveries.length) {
+    status = 'FILTERED_OUT'
+    detail = `${counts.FILTERED_OUT} 个订阅`
+  } else {
+    status = 'DELIVERED'
+    detail = counts.FILTERED_OUT
+      ? `成功 ${counts.DELIVERED} · 过滤 ${counts.FILTERED_OUT}`
+      : `${counts.DELIVERED} 个订阅`
+  }
+  if (compact) return <StatusBadge value={status} />
+  return (
+    <span className="delivery-summary">
+      <StatusBadge value={status} />
+      <span>{detail}</span>
+    </span>
+  )
+}
 
 function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
   const act = useAction()
   return (
     <div className="delivery-detail">
-      <div className="inline-bar">
-        <StatusBadge value={d.deliveryMode} />
-        <span>Agent 回调</span>
-        <StatusBadge value={d.callbackStatus} />
-        {['FAILED', 'DLQ'].includes(d.deliveryStatus) && (
-          <Button size="small" onClick={() => act(() => apiClient.retry([d.id]), '投递已重试')}>
-            立即重试
-          </Button>
-        )}
-      </div>
-      <p className="mono">
-        {d.id}
-        {d.digestBatchId && ' · ' + d.digestBatchId}
-      </p>
-      {d.lastError && <Alert type="warning" message={d.lastError} />}
-      {d.callbackSummary && (
-        <JsonCodeBlock title={'Agent 回写摘要 · ' + timeText(d.callbackReceivedAt)} value={d.callbackSummary} />
+      {['FAILED', 'DLQ'].includes(d.deliveryStatus) && (
+        <Button size="small" onClick={() => act(() => apiClient.retry([d.id]), '投递已重试')}>
+          立即重试
+        </Button>
       )}
-      {d.deliveredPayloadSnapshot && <JsonCodeBlock title="实际出站报文快照" value={d.deliveredPayloadSnapshot} />}
+      {d.lastError && <Alert type="warning" message={d.lastError} />}
       <h4>投递尝试历史</h4>
       {d.attempts.length ? (
         <Timeline
           items={d.attempts.map((a) => ({
             color: a.httpStatus >= 400 ? 'red' : 'green',
             children: (
-              <div>
+              <div className="trace-line">
                 <strong>
                   #{a.attemptNo} · HTTP {a.httpStatus}
                 </strong>
-                　{a.responseBody}
+                <span>{a.responseBody}</span>
                 <small className="muted">
-                  　{a.latencyMs} ms · {timeText(a.attemptedAt)}
+                  {a.latencyMs} ms · {timeText(a.attemptedAt)}
                 </small>
               </div>
             ),
@@ -54,9 +95,27 @@ function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
       ) : (
         <span className="muted">尚无投递尝试</span>
       )}
+      <div className="delivery-ids">
+        <IdTag label="投递单号" value={d.id} hint="本次面向该订阅的投递任务编号" />
+      </div>
+      {d.deliveredPayloadSnapshot && (
+        <Collapse
+          ghost
+          size="small"
+          className="snapshot-collapse"
+          items={[
+            {
+              key: 'snapshot',
+              label: '查看实际出站报文快照（JSON）',
+              children: <JsonCodeBlock title="实际出站报文快照" value={d.deliveredPayloadSnapshot} />,
+            },
+          ]}
+        />
+      )}
     </div>
   )
 }
+
 function TraceDetail({
   event,
   select,
@@ -68,94 +127,142 @@ function TraceDetail({
 }) {
   const s = useRuntime()
   const act = useAction()
-  const chain = s.instances.filter((e) => e.correlationId === event.correlationId)
-  const deliveries = s.deliveries.filter((d) => d.eventIds.includes(event.id))
+  const definition = s.definitions.find((d) => d.eventType === event.eventType)
+  const source = s.sources.find((src) => src.code === event.sourceCode)
+  const chain = s.instances.filter((e) => e.traceId === event.traceId)
+  const deliveries = s.deliveries.filter((d) => d.eventId === event.id)
   function node(e: EventInstance): DataNode {
-    const durations = s.deliveries
-      .filter((d) => d.eventIds.includes(e.id))
-      .flatMap((d) => d.attempts.map((a) => a.latencyMs))
+    const nodeDeliveries = s.deliveries.filter((d) => d.eventId === e.id)
+    const durations = nodeDeliveries.flatMap((d) => d.attempts.map((a) => a.latencyMs))
     return {
       key: e.id,
       title: (
         <div className="tree-title">
-          <span className="hop">HOP {e.hopCount}</span>
-          <strong>{s.definitions.find((d) => d.eventType === e.eventType)?.name}</strong>
+          <strong>{s.definitions.find((d) => d.eventType === e.eventType)?.name ?? e.eventType}</strong>
           <small>
-            {e.sourceCode} · {Math.max(0, ...durations)} ms
+            {s.sources.find((src) => src.code === e.sourceCode)?.name ?? e.sourceCode}
+            {durations.length > 0 && ` · ${Math.max(...durations)} ms`}
           </small>
-          <code>{e.eventType}</code>
+          <DeliverySummary deliveries={nodeDeliveries} compact />
+          {e.subject && (
+            <small>
+              <Subject value={e.subject} />
+            </small>
+          )}
         </div>
       ),
-      children: chain.filter((c) => c.causationId === e.id).map(node),
+      children: chain.filter((c) => c.parentId === e.id).map(node),
     }
   }
   return (
     <Drawer open width={820} title="事件链路详情" onClose={close}>
-      <div className="trace-meta">
-        <span>关联链路</span>
-        <code>{event.correlationId}</code>
-      </div>
+      <section className="trace-summary">
+        <div className="trace-summary-head">
+          <div className="trace-line">
+            <h2>{definition?.name ?? event.eventType}</h2>
+            {event.hopCount > 0 && <span className="derived-tag">派生 · 第 {event.hopCount} 跳</span>}
+            <StatusBadge value={event.validationStatus} />
+            {event.isReplay && <span className="replay-tag">重放</span>}
+          </div>
+          <Confirm
+            title="重新路由并生成新事件实例？"
+            onConfirm={() =>
+              act(async () => {
+                const [result] = await apiClient.replay([event.id])
+                select(result.eventId)
+              }, '单条重放已完成')
+            }
+          >
+            单条重放
+          </Confirm>
+        </div>
+        <dl className="trace-summary-grid">
+          <div>
+            <dt>事件来源</dt>
+            <dd>
+              {source?.name ?? event.sourceCode}
+              {source && source.name !== event.sourceCode && <code>{event.sourceCode}</code>}
+            </dd>
+          </div>
+          <div>
+            <dt>业务主体</dt>
+            <dd>
+              <Subject value={event.subject} />
+            </dd>
+          </div>
+          <div>
+            <dt>接收时间</dt>
+            <dd>{timeText(event.receivedAt)}</dd>
+          </div>
+          <div>
+            <dt>事件类型</dt>
+            <dd>
+              <code>{event.eventType}</code>
+            </dd>
+          </div>
+        </dl>
+        <div className="trace-ids">
+          <span>排障标识</span>
+          <IdTag
+            label="事件 ID"
+            value={event.id}
+            hint="单条事件唯一编号，用于下游对账或在 Playground 中作为 parentid"
+          />
+          <IdTag
+            label="traceid"
+            value={event.traceId}
+            hint="整条多 Agent 因果链路的总编号，同链路所有派生事件共享"
+          />
+          {event.parentId && (
+            <IdTag
+              label="parentid"
+              value={event.parentId}
+              hint="直接触发当前事件的上游事件，点击跳转查看"
+              onNavigate={() => select(event.parentId!)}
+            />
+          )}
+          {event.replayedFromEventId && (
+            <IdTag
+              label="重放来源"
+              value={event.replayedFromEventId}
+              hint="本次重放对应的原始事件，点击跳转查看"
+              onNavigate={() => select(event.replayedFromEventId!)}
+            />
+          )}
+        </div>
+      </section>
       <h3>
-        <BranchesOutlined /> 多 Agent 因果链路
+        <BranchesOutlined /> 多 Agent 因果链路 <small>{chain.length} 个节点</small>
       </h3>
       <div className="tree-box">
+        {chain.length === 1 && <p className="muted">单节点事件，无上下游派生</p>}
         <Tree
           blockNode
           showLine
           defaultExpandAll
           selectedKeys={[event.id]}
           onSelect={(keys) => keys.length && select(String(keys[0]))}
-          treeData={chain.filter((e) => !chain.some((p) => p.id === e.causationId)).map(node)}
+          treeData={chain.filter((e) => !chain.some((p) => p.id === e.parentId)).map(node)}
         />
       </div>
-      <div className="trace-meta">
-        <strong>{event.eventType}</strong>
-        <code>{event.id}</code>
-        <span>
-          主体　{event.subject || '—'}　 ·　{timeText(event.receivedAt)}
-        </span>
-        {event.replayedFromEventId && (
-          <span>
-            重放来源　
-            <button className="text-button" onClick={() => select(event.replayedFromEventId!)}>
-              {event.replayedFromEventId}
-            </button>
-          </span>
-        )}
-      </div>
-      <div className="inline-bar">
-        <Confirm
-          title="重新路由并生成新事件实例？"
-          onConfirm={() =>
-            act(async () => {
-              const [result] = await apiClient.replay([event.id])
-              select(result.eventId)
-            }, '单条重放已完成')
-          }
-        >
-          单条重放
-        </Confirm>
-      </div>
       <h3>
-        投递与 Agent 回调 <small>{deliveries.length}</small>
+        投递明细 <small>{deliveries.length}</small>
       </h3>
       {deliveries.length ? (
         <Collapse
           key={event.id}
           defaultActiveKey={
             [...deliveries].sort(
-              (a, b) => Number(b.callbackStatus !== 'NONE') - Number(a.callbackStatus !== 'NONE')
+              (a, b) => Number(b.deliveryStatus !== 'FILTERED_OUT') - Number(a.deliveryStatus !== 'FILTERED_OUT')
             )[0].id
           }
           items={deliveries.map((d) => ({
             key: d.id,
             label: (
-              <Space wrap>
-                <strong>{s.subscriptions.find((sub) => sub.id === d.subscriptionId)?.name}</strong>
-                <span className="mono">{d.consumerCode}</span>
+              <div className="trace-line">
+                <DeliveryRecipient delivery={d} state={s} />
                 <StatusBadge value={d.deliveryStatus} />
-                <StatusBadge value={d.callbackStatus} />
-              </Space>
+              </div>
             ),
             children: <DeliveryDetail delivery={d} />,
           }))}
@@ -167,6 +274,7 @@ function TraceDetail({
     </Drawer>
   )
 }
+
 export function TracePage() {
   const s = useRuntime()
   const [params, setParams] = useSearchParams()
@@ -188,7 +296,7 @@ export function TracePage() {
     <>
       <Heading
         title="链路追踪"
-        description="沿因果链查看事件、实际出站快照和 Agent 回写，重试失败投递。"
+        description="沿因果链查看事件、实际出站快照与投递状态，重试失败投递。"
         action={
           <Button icon={<HistoryOutlined />} onClick={() => setBulk(true)}>
             批量重放
@@ -215,7 +323,7 @@ export function TracePage() {
                     values: s.definitions.map((d) => d.eventType),
                     get: (e) => e.eventType,
                   }}
-                  placeholder="搜索主体、链路 ID 或事件 ID"
+                  placeholder="搜索主体、traceid 或事件 ID"
                   extra={
                     <Select
                       allowClear
@@ -227,16 +335,37 @@ export function TracePage() {
                   }
                   columns={[
                     {
-                      title: '事件 / 实例',
+                      title: '事件',
                       render: (_, e) => (
-                        <Label
-                          name={s.definitions.find((d) => d.eventType === e.eventType)?.name ?? e.eventType}
-                          code={e.id}
-                        />
+                        <div className="cell-label trace-cell">
+                          <div className="trace-line">
+                            <strong>
+                              {s.definitions.find((d) => d.eventType === e.eventType)?.name ?? e.eventType}
+                            </strong>
+                            {e.hopCount > 0 && <span className="derived-tag">派生</span>}
+                            {e.isReplay && <span className="replay-tag">重放</span>}
+                          </div>
+                          <IdTag value={e.id} hint="事件实例 ID：单条事件的唯一对账编号" />
+                        </div>
                       ),
                     },
-                    { title: '来源与主体', render: (_, e) => <Label name={e.sourceCode} code={e.subject} /> },
-                    { title: '传播', render: (_, e) => <span className="hop">HOP {e.hopCount}</span> },
+                    {
+                      title: '来源与主体',
+                      render: (_, e) => (
+                        <div className="cell-label trace-cell">
+                          <strong>{s.sources.find((src) => src.code === e.sourceCode)?.name ?? e.sourceCode}</strong>
+                          <span className="muted">
+                            <Subject value={e.subject} />
+                          </span>
+                        </div>
+                      ),
+                    },
+                    {
+                      title: '投递概况',
+                      render: (_, e) => (
+                        <DeliverySummary deliveries={s.deliveries.filter((d) => d.eventId === e.id)} />
+                      ),
+                    },
                     { title: '校验状态', render: (_, e) => <StatusBadge value={e.validationStatus} /> },
                     { title: '接收时间', render: (_, e) => timeText(e.receivedAt) },
                     {
@@ -280,12 +409,16 @@ export function TracePage() {
                   }
                   columns={[
                     {
-                      title: '订阅 / 投递单',
+                      title: '订阅与消费者',
                       render: (_, d) => (
-                        <Label
-                          name={s.subscriptions.find((sub) => sub.id === d.subscriptionId)?.name ?? d.consumerCode}
-                          code={d.id}
-                        />
+                        <div className="cell-label trace-cell">
+                          <div className="trace-line">
+                            <DeliveryRecipient delivery={d} state={s} />
+                          </div>
+                          <div className="trace-line">
+                            <IdTag label="投递单号" value={d.id} hint="投递单 ID：用于定位本次推送与重试记录" />
+                          </div>
+                        </div>
                       ),
                     },
                     { title: '状态', render: (_, d) => <StatusBadge value={d.deliveryStatus} /> },
@@ -296,7 +429,7 @@ export function TracePage() {
                       title: '操作',
                       render: (_, d) => (
                         <Space>
-                          <Button type="link" onClick={() => select(d.eventIds[0])}>
+                          <Button type="link" onClick={() => select(d.eventId)}>
                             查看链路
                           </Button>
                           <Button
@@ -321,7 +454,7 @@ export function TracePage() {
         ]}
       />
       {event && (
-        <TraceDetail key={event.correlationId} event={event} select={select} close={() => setParams({ tab })} />
+        <TraceDetail key={event.traceId} event={event} select={select} close={() => setParams({ tab })} />
       )}
       <Modal
         open={bulk}

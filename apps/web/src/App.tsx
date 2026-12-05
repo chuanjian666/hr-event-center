@@ -44,7 +44,7 @@ export function App() {
           <ApartmentOutlined />
         </b>
         <span>
-          序流<small>HR EVENT CENTER</small>
+          HR 事件中心<small>HR EVENT CENTER</small>
         </span>
       </Link>
       <div className="nav-group">工作空间</div>

@@ -72,7 +72,7 @@ export function seedConfiguration(now: number): RuntimeState {
       sourceKind,
       pluginType,
       config,
-      status: code.startsWith('kafka') ? 'DISABLED' : 'ENABLED',
+      status: 'ENABLED',
       lastHealthCheckAt: time,
       apiKeyPrefix: ['http_push', 'mcp'].includes(pluginType) ? 'hrmc_src_' + code.slice(0, 3) : undefined,
     }
@@ -84,8 +84,7 @@ export function seedConfiguration(now: number): RuntimeState {
     description: string,
     sourceCode: string,
     jsonSchema: Schema,
-    samplePayload: JsonObject,
-    sensitivityLevel: EventDefinition['sensitivityLevel'] = 'INTERNAL'
+    samplePayload: JsonObject
   ): EventDefinition {
     return {
       id: crypto.randomUUID(),
@@ -97,7 +96,6 @@ export function seedConfiguration(now: number): RuntimeState {
       maxHops: 5,
       dedupWindowSeconds: 86400,
       status: 'ACTIVE',
-      sensitivityLevel,
       validationMode: 'STRICT',
       activeSchemaVersion: 'v1',
       versions: [
@@ -158,8 +156,7 @@ export function seedConfiguration(now: number): RuntimeState {
         applicant: str('申请人'),
         status: { ...str('审批状态'), enum: ['PENDING', 'APPROVED', 'REJECTED'] },
       }),
-      { instanceId: 'APP-260812', applicant: '周晴', status: 'APPROVED' },
-      'CONFIDENTIAL'
+      { instanceId: 'APP-260812', applicant: '周晴', status: 'APPROVED' }
     ),
     definition(
       eventTypes.org,
@@ -173,8 +170,7 @@ export function seedConfiguration(now: number): RuntimeState {
         changeType: str('异动类型'),
         effectiveDate: date,
       }),
-      { empId: 'E100234', departmentCode: 'DEPT-TECH', changeType: 'TRANSFER', effectiveDate: '2026-12-05' },
-      'CONFIDENTIAL'
+      { empId: 'E100234', departmentCode: 'DEPT-TECH', changeType: 'TRANSFER', effectiveDate: '2026-12-05' }
     ),
     definition(
       eventTypes.followup,
@@ -188,8 +184,7 @@ export function seedConfiguration(now: number): RuntimeState {
         reason: str('跟进原因'),
         hrbpId: str('负责 HRBP'),
       }),
-      { empId: 'E100234', riskLevel: 'MEDIUM', reason: '入职满 90 天转正面谈待安排', hrbpId: 'BP021' },
-      'CONFIDENTIAL'
+      { empId: 'E100234', riskLevel: 'MEDIUM', reason: '入职满 90 天转正面谈待安排', hrbpId: 'BP021' }
     ),
   ]
   function consumer(
@@ -243,12 +238,6 @@ export function seedConfiguration(now: number): RuntimeState {
         subscribeEvents: ['approval_instance', 'contact.user.updated_v3'],
       }),
       source('agent-aira', 'Aira 派生事件源', 'AGENT', 'mcp', { path: '/mcp' }),
-      source('kafka-hr-legacy', '存量 HR 消息流', 'MQ', 'kafka_consumer', {
-        brokers: ['kafka.example.test:9092'],
-        topic: 'hr.legacy',
-        groupId: 'hr-center',
-        saslEnabled: false,
-      }),
     ],
     definitions,
     consumers: [

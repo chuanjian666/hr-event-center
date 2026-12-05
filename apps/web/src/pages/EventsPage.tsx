@@ -254,7 +254,6 @@ export function EventsPage() {
       d ?? {
         category: 'onboarding',
         validationMode: 'STRICT',
-        sensitivityLevel: 'INTERNAL',
         sourceCode: sources[0].code,
       }
     )
@@ -297,7 +296,6 @@ export function EventsPage() {
                     { title: '分类', dataIndex: 'category' },
                     { title: '版本', dataIndex: 'activeSchemaVersion' },
                     { title: '校验', render: (_, r) => <StatusBadge value={r.validationMode} /> },
-                    { title: '敏感等级', render: (_, r) => <StatusBadge value={r.sensitivityLevel} /> },
                     {
                       title: '订阅数',
                       render: (_, r) => subscriptions.filter((s) => s.eventType === r.eventType).length,
@@ -410,14 +408,9 @@ export function EventsPage() {
           <Form.Item label="分类" name="category" rules={required}>
             <Select options={opts(['onboarding', 'approval', 'org', 'agent_derived'])} />
           </Form.Item>
-          <div className="form-pair">
-            <Form.Item label="校验模式" name="validationMode">
-              <Select options={opts(['STRICT', 'WARN', 'NONE'])} />
-            </Form.Item>
-            <Form.Item label="敏感等级" name="sensitivityLevel">
-              <Select options={opts(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL'])} />
-            </Form.Item>
-          </div>
+          <Form.Item label="校验模式" name="validationMode">
+            <Select options={opts(['STRICT', 'WARN', 'NONE'])} />
+          </Form.Item>
         </Form>
       </Drawer>
     </>

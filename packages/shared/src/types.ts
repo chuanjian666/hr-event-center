@@ -18,13 +18,13 @@ export interface Schema {
   default?: Json
   [keyword: string]: unknown
 }
-export type SourcePlugin = 'http_push' | 'feishu_ws' | 'kafka_consumer' | 'mcp'
+export type SourcePlugin = 'http_push' | 'feishu_ws' | 'mcp'
 export type SinkPlugin = 'webhook'
 export interface EventSource {
   id: string
   code: string
   name: string
-  sourceKind: 'SYSTEM' | 'SAAS' | 'AGENT' | 'MQ'
+  sourceKind: 'SYSTEM' | 'SAAS' | 'AGENT'
   pluginType: SourcePlugin
   status: 'ENABLED' | 'DISABLED' | 'ERROR'
   config: JsonObject
@@ -49,7 +49,6 @@ export interface EventDefinition {
   activeSchemaVersion: string
   versions: SchemaVersion[]
   validationMode: ValidationMode
-  sensitivityLevel: 'PUBLIC' | 'INTERNAL' | 'CONFIDENTIAL'
   maxHops: number
   dedupWindowSeconds: number
   status: 'ACTIVE' | 'DRAFT' | 'DEPRECATED'

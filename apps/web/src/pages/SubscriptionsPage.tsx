@@ -183,9 +183,6 @@ function SubscriptionForm({ item, close }: { item?: Subscription; close: () => v
             disabled={!!item}
           />
         </Form.Item>
-        {def.sensitivityLevel === 'CONFIDENTIAL' && (
-          <Alert type="warning" showIcon message="机密事件订阅保存后进入待审批状态。" />
-        )}
         <Form.Item name="sinkType" label="投递端插件">
           <Select disabled options={[{ value: 'webhook', label: sinkPlugins.webhook.name }]} />
         </Form.Item>

@@ -24,7 +24,7 @@ import { eventTypes, seedConfiguration } from './seedData'
 import { attempt, definitionOf, id, preview, publish, requireItem, tickDue, windowEnd } from './routing'
 import { invokeTool } from './mcp'
 
-export const STORAGE_KEY = 'hrmc.phase1.v2'
+export const STORAGE_KEY = 'hrmc.phase1.v3'
 export type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 export function seedState(now: number): RuntimeState {
   const state = seedConfiguration(now)
@@ -380,7 +380,7 @@ export class MockEngine {
   }
   saveSubscription(input: Subscription) {
     this.change((s) => {
-      const def = definitionOf(s, input.eventType)
+      definitionOf(s, input.eventType)
       requireItem(
         s.consumers.find((c) => c.code === input.consumerCode),
         '消费者不存在'
@@ -393,16 +393,10 @@ export class MockEngine {
         windowEnd(config, this.clock())
       }
       const old = s.subscriptions.find((row) => row.id === input.id)
-      const status =
-        def.sensitivityLevel === 'CONFIDENTIAL'
-          ? 'PENDING_APPROVAL'
-          : old?.status === 'PAUSED'
-            ? 'PAUSED'
-            : 'ACTIVE'
       replace(s.subscriptions, {
         ...structuredClone(input),
         id: input.id || crypto.randomUUID(),
-        status,
+        status: old?.status ?? 'ACTIVE',
         sinkConfig: validatedConfig(sinkPlugins[input.sinkType].configSchema, input.sinkConfig),
       })
     })

@@ -29,12 +29,13 @@ function setup() {
   }
 }
 describe('persisted mock control plane', () => {
-  it('starts with fresh webhook subscriptions when only a v1 snapshot exists', () => {
+  it('seeds the three supported sources and fresh webhook subscriptions over a v2 snapshot', () => {
     const { engine, storage, contents } = setup()
     contents.clear()
-    storage.setItem('hrmc.phase1.v1', JSON.stringify({ ...engine.getSnapshot(), subscriptions: [] }))
-    const { subscriptions } = new MockEngine(storage).getSnapshot()
-    expect(contents.has('hrmc.phase1.v2')).toBe(true)
+    storage.setItem('hrmc.phase1.v2', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
+    const { sources, subscriptions } = new MockEngine(storage).getSnapshot()
+    expect(contents.has('hrmc.phase1.v3')).toBe(true)
+    expect(sources.map((source) => source.code)).toEqual(['ec-core', 'feishu-hr', 'agent-aira'])
     expect(subscriptions.find((s) => s.id === 'sub-payroll')).toMatchObject({
       sinkType: 'webhook',
       sinkConfig: { url: 'https://sys-payroll.example.test/events', method: 'POST' },
@@ -155,33 +156,31 @@ describe('persisted mock control plane', () => {
     expect(engine.getSnapshot().deliveries.some((d) => d.deliveryStatus === 'DLQ')).toBe(true)
     expect(engine.getSnapshot().instances.some((e) => e.id === replay.eventId)).toBe(false)
   })
-  it('enforces approvals, pauses, source toggles and atomic validation failures', () => {
+  it('activates new subscriptions and enforces source toggles and atomic validation failures', () => {
     const { engine, sample } = setup()
     const input = { eventType: eventTypes.followup, data: sample(eventTypes.followup) }
     const sub: Subscription = {
       ...engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-care')!,
       id: '',
       name: '新关怀订阅',
+      status: 'PENDING_APPROVAL',
     }
     engine.saveSubscription(sub)
     const created = engine.getSnapshot().subscriptions[0]
-    expect(created.status).toBe('PENDING_APPROVAL')
-    expect(engine.publishEvent(input).matchedSubscriptions).toBe(1)
-    engine.transitionSubscription(created.id, 'approve')
+    expect(created.status).toBe('ACTIVE')
     expect(engine.publishEvent(input).matchedSubscriptions).toBe(2)
-    engine.transitionSubscription(created.id, 'pause')
-    expect(engine.publishEvent(input).matchedSubscriptions).toBe(1)
     const previous = engine.getSnapshot()
     expect(() => engine.publishEvent({ ...input, data: {} })).toThrow()
     expect(engine.getSnapshot()).toBe(previous)
     engine.toggleSource('agent-aira')
     expect(() => engine.publishEvent(input)).toThrow(expect.objectContaining({ code: 'SOURCE_DISABLED' }))
   })
-  it('requires an active, matching subscription for confidential history and delivery callbacks', () => {
+  it('requires an active, matching subscription for event history and delivery callbacks', () => {
     const { engine, sample } = setup()
     const eventType = eventTypes.approval
     const sub = engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-approval')!
-    engine.saveSubscription({ ...sub, filterExpr: "data.status == 'APPROVED'" })
+    const edit: Subscription = { ...sub, filterExpr: "data.status == 'APPROVED'", status: 'ACTIVE' }
+    engine.saveSubscription(edit)
     const history = () => engine.callTool('agent-care', 'query_event_history', { eventType })
     const data = sample(eventType)
     expect(engine.publishEvent({ eventType, data }).matchedSubscriptions).toBe(0)
@@ -198,7 +197,18 @@ describe('persisted mock control plane', () => {
     ).toThrow(expect.objectContaining({ code: 'INVALID_DELIVERY' }))
     expect(engine.callTool('agent-it', 'query_event_history', { eventType })).toEqual([])
     engine.transitionSubscription(sub.id, 'pause')
+    engine.saveSubscription(edit)
     expect(history()).toEqual([])
+    engine.transitionSubscription(sub.id, 'resume')
+    expect(history()).toContainEqual(expect.objectContaining({ eventId: hit.eventId }))
+  })
+  it('rejects the pending subscription and prevents subsequent approval', () => {
+    const { engine } = setup()
+    engine.transitionSubscription('sub-approval', 'reject')
+    expect(engine.getSnapshot().subscriptions.find((s) => s.id === 'sub-approval')?.status).toBe('REJECTED')
+    expect(() => engine.transitionSubscription('sub-approval', 'approve')).toThrow(
+      expect.objectContaining({ code: 'INVALID_STATE' })
+    )
   })
   it('groups Digest events by department and delivers full payloads on capacity or window expiry', () => {
     const { engine, sample, advance } = setup()
@@ -207,7 +217,6 @@ describe('persisted mock control plane', () => {
       ...payroll,
       digestConfig: { ...defaultDigest, maxBatchSize: 2, intervalSeconds: 60 },
     })
-    engine.transitionSubscription(payroll.id, 'approve')
     const input = { eventType: eventTypes.org, data: { ...sample(eventTypes.org), departmentCode: 'DEPT-NEW' } }
     const first = engine.publishEvent(input)
     expect(engine.getSnapshot().deliveries[0].deliveryStatus).toBe('PENDING')
@@ -288,7 +297,6 @@ describe('persisted mock control plane', () => {
       ...payroll,
       digestConfig: { ...defaultDigest, windowType: 'CRON', cron: '* * * * *' },
     })
-    engine.transitionSubscription(payroll.id, 'approve')
     const data = { ...sample(eventTypes.org), departmentCode: 'DEPT-CRON' }
     const { eventId } = engine.publishEvent({ eventType: eventTypes.org, data })
     const delivery = () => engine.getSnapshot().deliveries.find((d) => d.eventIds.includes(eventId))!
@@ -300,15 +308,6 @@ describe('persisted mock control plane', () => {
       attempts: [{ httpStatus: 202 }],
       deliveredPayloadSnapshot: { count: 1, events: [{ id: eventId, data }] },
     })
-  })
-  it('omits cleared optional SASL credentials when saving the legacy Kafka source', () => {
-    const { engine } = setup()
-    const source = engine.getSnapshot().sources.find((row) => row.code === 'kafka-hr-legacy')!
-    const sasl: JsonObject = { password: '' }
-    Object.assign(sasl, { username: undefined })
-    engine.saveSource({ ...source, config: { ...source.config, sasl } })
-    const saved = engine.getSnapshot().sources.find((row) => row.id === source.id)!
-    expect(saved.config).toStrictEqual(source.config)
   })
   it.each([undefined, '', null])('omits a cleared webhook timeout of %s', (timeout) => {
     const { engine } = setup()

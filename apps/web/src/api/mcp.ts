@@ -49,13 +49,12 @@ export function catalog(state: RuntimeState, args: JsonObject = {}) {
         (!args.category || d.category === args.category) &&
         [d.eventType, d.name, d.description].join(' ').toLowerCase().includes(keyword)
     )
-    .map(({ eventType, name, description, category, activeSchemaVersion, sensitivityLevel }) => ({
+    .map(({ eventType, name, description, category, activeSchemaVersion }) => ({
       eventType,
       name,
       description,
       category,
       activeSchemaVersion,
-      sensitivityLevel,
     }))
 }
 export function queryHistory(state: RuntimeState, consumer: Consumer, args: JsonObject, now: number) {

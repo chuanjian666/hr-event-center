@@ -32,22 +32,6 @@ export const sourcePlugins: Record<SourcePlugin, PluginDescriptor> = {
       subscribeEvents: tags('订阅事件'),
     }),
   },
-  kafka_consumer: {
-    name: 'Kafka Consumer',
-    configSchema: object(
-      {
-        brokers: tags('Broker 地址'),
-        topic: text('Topic'),
-        groupId: text('消费组'),
-        saslEnabled: { type: 'boolean', title: '启用 SASL', default: false },
-        sasl: {
-          ...object({ username: text('用户名'), password: text('密码', { format: 'password' }) }, []),
-          title: 'SASL 凭证',
-        },
-      },
-      ['brokers', 'topic', 'groupId']
-    ),
-  },
   mcp: { name: 'MCP Server', configSchema: object({ path: text('MCP 端点', { default: '/mcp' }) }) },
 }
 export const sinkPlugins: Record<SinkPlugin, PluginDescriptor> = {

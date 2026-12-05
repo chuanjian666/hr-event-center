@@ -16,7 +16,7 @@ import type {
 
 export type DefinitionInput = Pick<
   EventDefinition,
-  'eventType' | 'name' | 'sourceCode' | 'category' | 'validationMode' | 'description' | 'sensitivityLevel'
+  'eventType' | 'name' | 'sourceCode' | 'category' | 'validationMode' | 'description'
 >
 export type CredentialKind = 'source' | 'mcp' | 'signing'
 export type SubscriptionAction = 'approve' | 'reject' | 'pause' | 'resume'

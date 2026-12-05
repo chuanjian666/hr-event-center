@@ -1,0 +1,19 @@
+{
+  "name": "hr-message-center",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @hrmc/web",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test -w @hrmc/shared",
+    "build": "npm run build -w @hrmc/web"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "6.4.4"
+  }
+}

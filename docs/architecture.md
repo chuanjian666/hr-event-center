@@ -178,7 +178,7 @@ erDiagram
 ```
 
 ### 3.2 统一事件信封（CloudEvents 1.0 + Agent 链路扩展）
-所有事件源接入后均归一化为标准 CloudEvents 1.0 格式，并附加面向多 Agent 协同的链路属性（`traceid`、`parentid`、`hopcount`）：
+所有事件源接入后均归一化为标准 CloudEvents 1.0 格式，并附加面向多 Agent 协同的链路属性（`traceid`、`parentid`、`hopcount`）。遵循 CloudEvents 1.0 值编码规则：可选属性（`subject`、`parentid`、`idempotencykey`）在未设置或为空时直接省略，不输出 `null` 或空字符串（下例为根事件，故省略 `parentid`）：
 
 ```json
 {
@@ -191,7 +191,6 @@ erDiagram
   "datacontenttype": "application/json",
   "schemaversion": "v1",
   "traceid": "trace_20261205_001",
-  "parentid": null,
   "hopcount": 0,
   "idempotencykey": "hr:onboarding:milestone:2026-12-05:DAY_90",
   "data": {

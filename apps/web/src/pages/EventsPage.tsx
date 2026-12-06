@@ -66,7 +66,7 @@ function Playground({ def, milestone }: { def: EventDefinition; milestone: strin
       const input = {
         eventType: def.eventType,
         data: parseObject(raw),
-        subject,
+        subject: subject.trim() || undefined,
         idempotencyKey: key.trim() || undefined,
         parentId: parent.trim() || undefined,
       }

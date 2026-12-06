@@ -117,6 +117,8 @@ describe('persisted mock control plane', () => {
     const deliveries = engine.getSnapshot().deliveries.filter((d) => d.eventId === root.eventId)
     const itDelivery = deliveries.find((d) => d.consumerCode === 'agent-it')!
     const itData = itDelivery.deliveredPayloadSnapshot!.data as JsonObject
+    expect('parentid' in itDelivery.deliveredPayloadSnapshot!).toBe(false)
+    expect('subject' in itDelivery.deliveredPayloadSnapshot!).toBe(false)
     expect(itDelivery).toMatchObject({ deliveryStatus: 'DELIVERED', attempts: [{ httpStatus: 202 }] })
     expect(itData).toEqual(input.data)
     expect(itData.employees).not.toBe(engine.getSnapshot().instances[0].data.employees)
@@ -130,6 +132,7 @@ describe('persisted mock control plane', () => {
     const care = engine.getSnapshot().deliveries.find((d) => d.eventId === child.eventId)!
     expect(care).toMatchObject({ consumerCode: 'agent-care', deliveryStatus: 'DELIVERED' })
     expect(care.deliveredPayloadSnapshot).toMatchObject({ traceid: root.traceId, parentid: root.eventId })
+    expect('subject' in care.deliveredPayloadSnapshot!).toBe(false)
     const restored = new MockEngine(storage, fixedClock)
     expect(restored.getSnapshot().deliveries.find((d) => d.id === care.id)).toMatchObject({
       deliveryStatus: 'DELIVERED',

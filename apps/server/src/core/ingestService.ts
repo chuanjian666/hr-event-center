@@ -73,14 +73,15 @@ async function insertEvent(services: Services, client: pg.PoolClient, source: So
   const eventId = id('evt')
   const schemaVersion = input.schemaVersion ?? def.activeSchemaVersion
   const occurredAt = input.occurredAt ?? new Date().toISOString()
+  const subject = input.subject || undefined
   await db.insert(instances).values({ ...lineage, id: eventId, eventId: def.id, eventType: def.eventType, schemaVersion,
-    sourceId: source.id, sourceCode: source.code, subject: input.subject, parentId: input.parentId, idempotencyKey: input.idempotencyKey,
+    sourceId: source.id, sourceCode: source.code, subject, parentId: input.parentId, idempotencyKey: input.idempotencyKey,
     payload: input.data, validationStatus: validation.status, validationErrors: validation.errors, isReplay: !!replay,
     replayedFromEventId: replay?.original, occurredAt })
   const snapshot: JsonObject = { specversion: '1.0', id: eventId, source: source.code, type: def.eventType,
-    time: occurredAt, datacontenttype: 'application/json', schemaversion: schemaVersion, traceid: lineage.traceId,
-    parentid: input.parentId ?? null, hopcount: lineage.hopCount, data: input.data,
-    ...(input.subject !== undefined && { subject: input.subject }), ...(input.idempotencyKey && { idempotencykey: input.idempotencyKey }) }
+    ...(subject && { subject }), time: occurredAt, datacontenttype: 'application/json', schemaversion: schemaVersion,
+    traceid: lineage.traceId, ...(input.parentId && { parentid: input.parentId }), hopcount: lineage.hopCount,
+    ...(input.idempotencyKey && { idempotencykey: input.idempotencyKey }), data: input.data }
   for (const route of routes) {
     const deliveryId = id('dlv')
     await db.insert(deliveries).values({ id: deliveryId, subscriptionId: route.subscriptionId, eventInstanceId: eventId,

@@ -43,7 +43,7 @@ flowchart LR
     INGEST --> PG --> DISPATCH
     DISPATCH --> AGENT_DOWN
     DISPATCH --> BIZ
-    AGENT_DOWN -.派生事件.-> AGENT_UP
+    AGENT_DOWN -.->|"派生事件 (MCP publish_event)"| INGEST
     UI <--> PG
 ```
 

@@ -15,9 +15,9 @@ import { configurationRoutes, routeId } from './configuration'
 import { simulatorRoutes } from './mcpSimulate'
 
 const page = z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(1000).default(200) })
-export function controlPlaneRoutes(app: FastifyInstance, services: Services) {
+export function controlPlaneRoutes(app: FastifyInstance, services: Services, triggerRetentionCleanup: () => void) {
   app.addHook('onRequest', async req => requireAdmin(services.config.ADMIN_TOKEN, req.headers.authorization))
-  configurationRoutes(app, services)
+  configurationRoutes(app, services, triggerRetentionCleanup)
   simulatorRoutes(app, services)
   const { db } = services
   app.get('/bootstrap', async () => ({ state: await bootstrap(services), meta: {

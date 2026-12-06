@@ -12,6 +12,8 @@ import { loadConfig, type Config } from '../config'
 import { runMigrations } from '../db/migrate'
 import { runSeed } from '../db/seed'
 import { hashKey } from '../core/crypto'
+import { purgeExpiredEvents } from '../core/retentionWorker'
+import { transaction } from '../db/client'
 
 const ec = 'ec.onboarding.milestone.reminder'
 const followup = 'aira.probation.followup.created'
@@ -77,7 +79,7 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
     pool = new pg.Pool({ connectionString: isolated.href })
     expect((await pool.query('SELECT current_schema() AS name')).rows[0].name).toBe(schema)
     config = loadConfig({ ...process.env, DATABASE_URL: url, ENCRYPTION_KEY: '12'.repeat(32), ADMIN_TOKEN: admin,
-      WEBHOOK_ALLOW_PRIVATE_URLS: 'true', SERVE_STATIC: 'false' })
+      WEBHOOK_ALLOW_PRIVATE_URLS: 'true', SERVE_STATIC: 'false', RETENTION_CLEANUP_INTERVAL_MS: '0' })
     await runMigrations(pool)
     issued = await runSeed(pool, config.ENCRYPTION_KEY)
     receiver = createServer(async (req, res) => {
@@ -120,7 +122,9 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
   it('installs nine business tables, tracks migrations and seeds only missing configuration and keys', async () => {
     await runMigrations(pool)
     expect(await runSeed(pool, config.ENCRYPTION_KEY)).toEqual([])
-    expect((await pool.query('SELECT name FROM _schema_migrations')).rows).toEqual([{ name: '0001_init.sql' }])
+    expect((await pool.query('SELECT name FROM _schema_migrations ORDER BY name')).rows).toEqual([
+      { name: '0001_init.sql' }, { name: '0002_event_retention.sql' },
+    ])
     expect((await pool.query('SELECT tablename FROM pg_tables WHERE schemaname = $1', [schema])).rows).toHaveLength(10)
     expect(state.sources.map(s => s.code).sort()).toEqual(['agent-aira', 'ec-core'])
     expect(state.definitions.map(d => [d.eventType, d.activeSchemaVersion]).sort()).toEqual([[followup, 'v1'], [ec, 'v2']])
@@ -163,6 +167,7 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
     await error('DELETE', '/sources/' + state.sources.find(s => s.code === 'ec-core')!.id, undefined, 409, 'SOURCE_IN_USE')
     const def = await ok('POST', '/events', { eventType: 'hr.test.created', sourceCode: 'ec-core', name: '测试', category: 'HR' })
     expect(def.versions).toHaveLength(1)
+    expect(def.retentionDays).toBe(7)
     const schema = { type: 'object', required: ['score'], properties: { score: { type: 'number' } } }
     await error('POST', '/events/' + def.id + '/schemas', { jsonSchema: schema, samplePayload: {} }, 400, 'INVALID_SAMPLE')
     expect(await ok('POST', '/events/' + def.id + '/schemas', { jsonSchema: schema, samplePayload: { score: 2 } })).toMatchObject({ version: 'v2' })
@@ -194,6 +199,58 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
     expect(receipts[0].headers.authorization).toBe('Bearer first')
     const snapshot = JSON.stringify(await ok('GET', '/bootstrap'))
     for (const secret of [source.apiKey, consumer.signingSecret, 'Bearer receiver', 'Bearer first']) expect(snapshot).not.toContain(secret)
+  })
+
+  it('validates retention on create and update and preserves it on unrelated edits', async () => {
+    const input = { eventType: 'hr.retention.test', sourceCode: 'ec-core', name: '测试', category: 'HR' }
+    for (const retentionDays of [0, -1, 1.5, 36501])
+      await error('POST', '/events', { ...input, retentionDays }, 400, 'VALIDATION_ERROR')
+    const def = await ok('POST', '/events', { ...input, retentionDays: 30 })
+    expect(def.retentionDays).toBe(30)
+    const path = '/events/' + def.id
+    expect((await ok('PATCH', path, { name: '历史事件' })).retentionDays).toBe(30)
+    for (const retentionDays of [0, -1, 1.5, 36501])
+      await error('PATCH', path, { retentionDays }, 400, 'VALIDATION_ERROR')
+    expect((await ok('GET', path)).retentionDays).toBe(30)
+    expect((await ok('PATCH', path, { retentionDays: 1 })).retentionDays).toBe(1)
+  })
+
+  it('purges expired events and deliveries after retention is shortened and preserves newer lineage', async () => {
+    const root = await send('retention')
+    const delivery = await waitForDelivery(root.eventId, 'agent-aira', 'DELIVERED')
+    expect(delivery.attempts).toHaveLength(1)
+    const followupDef = state.definitions.find(d => d.eventType === followup)!
+    const { publishResult: child } = await ok('POST', '/events/' + followupDef.id + '/playground',
+      { parentId: root.eventId, data: sample(followup), send: true })
+    const [replay] = await ok('POST', '/events/replay', { eventIds: [root.eventId] })
+    const links = async () => (await pool.query(
+      'SELECT parent_id, replayed_from_event_id FROM event_instances WHERE id IN ($1, $2) ORDER BY is_replay',
+      [child.eventId, replay.eventId])).rows
+    expect(await links()).toEqual([{ parent_id: root.eventId, replayed_from_event_id: null },
+      { parent_id: null, replayed_from_event_id: root.eventId }])
+
+    await pool.query("UPDATE event_instances SET received_at = now() - interval '3 days' WHERE id = $1", [root.eventId])
+    const def = state.definitions.find(d => d.eventType === ec)!
+    expect(def.retentionDays).toBe(7)
+    expect(await purgeExpiredEvents(pool)).toBe(0)
+    expect(await deliveryRows(root.eventId)).toHaveLength(2)
+    await ok('PATCH', '/events/' + def.id, { retentionDays: 1 })
+    // Polling is disabled. The committed PATCH must trigger this cleanup itself.
+    await vi.waitFor(async () => {
+      expect((await pool.query('SELECT id FROM event_instances WHERE id = $1', [root.eventId])).rowCount).toBe(0)
+    }, { timeout: 5000 })
+    expect(await deliveryRows(root.eventId)).toEqual([])
+    expect((await pool.query('SELECT id FROM event_delivery_attempts WHERE delivery_id = $1', [delivery.id])).rowCount).toBe(0)
+    expect(await links()).toEqual([{ parent_id: null, replayed_from_event_id: null },
+      { parent_id: null, replayed_from_event_id: null }])
+
+    const later = { now: new Date(Date.now() + 8 * 86_400_000), batchSize: 1 }
+    await transaction(pool, async client => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('hrmc-retention-cleanup'))")
+      expect(await purgeExpiredEvents(pool, later)).toBe(0)
+    })
+    expect(await purgeExpiredEvents(pool, later)).toBe(2)
+    expect(await purgeExpiredEvents(pool, later)).toBe(0)
   })
 
   it('publishes with header precedence, races idempotency, validates STRICT/WARN and handles partial batches and lineage errors', async () => {

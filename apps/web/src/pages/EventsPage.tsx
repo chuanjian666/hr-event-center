@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, AutoComplete, Button, Drawer, Form, Input, Popconfirm, Select, Space, Tabs } from 'antd'
+import { Alert, AutoComplete, Button, Drawer, Form, Input, InputNumber, Popconfirm, Select, Space, Tabs } from 'antd'
 import {
   DatabaseOutlined,
   ExperimentOutlined,
@@ -252,13 +252,13 @@ export function EventsPage() {
   const categories = [...new Set(definitions.map((d) => d.category).filter(Boolean))]
   function edit(d?: EventDefinition) {
     form.resetFields()
-    form.setFieldsValue(
-      d ?? {
-        category: '',
-        validationMode: 'STRICT',
-        sourceCode: sources[0]?.code,
-      }
-    )
+    form.setFieldsValue({
+      category: '',
+      validationMode: 'STRICT',
+      sourceCode: sources[0]?.code,
+      ...d,
+      retentionDays: d?.retentionDays ?? 7,
+    })
     setEditing(d ?? 'new')
   }
   return (
@@ -297,6 +297,7 @@ export function EventsPage() {
                     { title: '所属事件源', dataIndex: 'sourceCode' },
                     { title: '业务域', dataIndex: 'category' },
                     { title: '版本', dataIndex: 'activeSchemaVersion' },
+                    { title: '保留期', render: (_, r) => `${r.retentionDays ?? 7} 天` },
                     { title: '校验', render: (_, r) => <StatusBadge value={r.validationMode} /> },
                     {
                       title: '订阅数',
@@ -424,6 +425,14 @@ export function EventsPage() {
           </Form.Item>
           <Form.Item label="校验模式" name="validationMode">
             <Select options={labeledOpts(['STRICT', 'WARN', 'NONE'])} />
+          </Form.Item>
+          <Form.Item
+            label="过期时间（天）"
+            name="retentionDays"
+            rules={[...required, { type: 'integer', min: 1, max: 36500, message: '请输入 1 至 36500 天的整数' }]}
+            extra="默认 7 天，最小 1 天；到期后系统将自动删除过期事件实例与投递记录（修改后按最新天数清理历史数据）。"
+          >
+            <InputNumber min={1} max={36500} precision={0} addonAfter="天" />
           </Form.Item>
         </Form>
       </Drawer>

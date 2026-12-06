@@ -925,13 +925,6 @@ button.id-tag:hover,
 .delivery-ids {
   margin-top: 12px;
 }
-.snapshot-collapse {
-  margin-top: 10px;
-}
-.snapshot-collapse .ant-collapse-header-text {
-  color: var(--indigo);
-  font-size: 12px;
-}
 .tree-box {
   background: #f8f9fc;
   overflow-x: auto;
@@ -963,6 +956,18 @@ button.id-tag:hover,
 }
 .delivery-detail {
   font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.delivery-detail .code-block pre {
+  max-height: 260px;
+}
+.delivery-attempt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.delivery-attempt .code-block {
+  margin: 0;
 }
 .delivery-detail .ant-timeline {
   margin-top: 14px;

@@ -30,6 +30,7 @@ const defInput = z.object({
   category: z.string().trim().max(64), validationMode: z.enum(['STRICT', 'WARN', 'NONE']).default('STRICT'),
   sourceCode: code.nullish(), sourceId: z.string().uuid().nullish(), maxHops: z.number().int().min(1).max(20).default(5),
   dedupWindowSeconds: z.number().int().nonnegative().default(86400), status: z.enum(['DRAFT', 'ACTIVE', 'DEPRECATED']).default('ACTIVE'),
+  retentionDays: z.number().int().min(1).max(36500).default(7),
 })
 const versionInput = z.object({ jsonSchema: schemaObject, samplePayload: jsonObject.default({}), changelog: z.string().default(''),
   version: z.string().regex(/^v[1-9]\d*$/).max(32).optional() })
@@ -52,7 +53,7 @@ async function write<T>(services: Services, action: string, resourceType: string
   })
 }
 
-export function configurationRoutes(app: FastifyInstance, services: Services) {
+export function configurationRoutes(app: FastifyInstance, services: Services, triggerRetentionCleanup: () => void) {
   const { db, config } = services
   const key = config.ENCRYPTION_KEY
   app.get('/plugins/sources', async () => sourcePlugins.list().map(plugin => ({ ...describePlugin(plugin), mode: plugin.mode, endpoint: plugin.endpoint })))
@@ -131,11 +132,17 @@ export function configurationRoutes(app: FastifyInstance, services: Services) {
 
   app.get('/events', () => listDefinitions(db))
   app.get('/events/:id', async req => required((await listDefinitions(db, eq(defs.id, routeId(req.params))))[0]))
-  function saveDefinition(body: unknown, id?: string) {
-    return write(services, id ? 'UPDATE_EVENT' : 'CREATE_EVENT', 'event', async db => {
+  async function saveDefinition(body: unknown, id?: string) {
+    const saved = await write(services, id ? 'UPDATE_EVENT' : 'CREATE_EVENT', 'event', async db => {
       const old = id ? required((await db.select().from(defs).where(eq(defs.id, id)).for('update'))[0]) : undefined
       const fields = jsonObject.parse(body)
-      const { sourceCode, sourceId, ...input } = defInput.parse({ ...old, ...fields })
+      const parsed = defInput.safeParse({ ...old, ...fields })
+      if (!parsed.success) {
+        if (parsed.error.issues.some(issue => issue.path[0] === 'retentionDays'))
+          fail('VALIDATION_ERROR', '过期时间须为 1 至 36500 天的整数', parsed.error.issues)
+        throw parsed.error
+      }
+      const { sourceCode, sourceId, ...input } = parsed.data
       if (!input.category) fail('INVALID_CATEGORY', '业务域不能为空')
       if (old && input.eventType !== old.eventType) fail('INVALID_CODE', '事件类型不可修改')
       const binding = sourceCode ? required((await db.select().from(sources).where(eq(sources.code, sourceCode)))[0]).id
@@ -147,8 +154,11 @@ export function configurationRoutes(app: FastifyInstance, services: Services) {
         const version = versionInput.parse({ jsonSchema: { type: 'object' }, ...fields })
         await insertVersion(db, row.id, 'v1', version)
       }
-      return required((await listDefinitions(db, eq(defs.id, row.id)))[0])
+      const definition = required((await listDefinitions(db, eq(defs.id, row.id)))[0])
+      return { id: row.id, definition, shortened: old && values.retentionDays < old.retentionDays }
     })
+    if (saved.shortened) triggerRetentionCleanup()
+    return saved.definition
   }
   app.post('/events', async (req, reply) => reply.code(201).send(await saveDefinition(req.body)))
   app.patch('/events/:id', req => saveDefinition(req.body, routeId(req.params)))

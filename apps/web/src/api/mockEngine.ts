@@ -110,13 +110,34 @@ function readSnapshot(raw: string | null | undefined): RuntimeState | undefined 
       'deliveries',
       'auditLogs',
     ]
-    if (isObject(state) && collections.every((key) => Array.isArray(state[key])))
-      return state as unknown as RuntimeState
+    if (isObject(state) && collections.every((key) => Array.isArray(state[key]))) {
+      const snapshot = state as unknown as RuntimeState
+      for (const definition of snapshot.definitions) definition.retentionDays ??= 7
+      return snapshot
+    }
   } catch {
     /* A truncated local snapshot can be restored from the demo seed. */
   }
   return undefined
 }
+
+function pruneExpired(state: RuntimeState, now: number): number {
+  const retentionDays = new Map(state.definitions.map((d) => [d.eventType, d.retentionDays]))
+  const expired = new Set<string>()
+  for (const event of state.instances) {
+    const days = retentionDays.get(event.eventType) ?? 7
+    if (now - Date.parse(event.receivedAt) >= days * 86_400_000) expired.add(event.id)
+  }
+  if (!expired.size) return 0
+  state.instances = state.instances.filter((e) => !expired.has(e.id)).map((e) => ({
+    ...e,
+    parentId: e.parentId && expired.has(e.parentId) ? undefined : e.parentId,
+    replayedFromEventId: e.replayedFromEventId && expired.has(e.replayedFromEventId) ? undefined : e.replayedFromEventId,
+  }))
+  state.deliveries = state.deliveries.filter((d) => !expired.has(d.eventId))
+  return expired.size
+}
+
 export class MockEngine {
   private state: RuntimeState
   private saved: string | null = null
@@ -127,9 +148,10 @@ export class MockEngine {
   ) {
     const raw = storage?.getItem(STORAGE_KEY)
     this.saved = raw ?? null
-    const restored = readSnapshot(raw)
-    this.state = restored ?? seedState(clock())
-    if (!restored) this.persist(this.state)
+    const now = clock()
+    this.state = readSnapshot(raw) ?? seedState(now)
+    pruneExpired(this.state, now)
+    this.persist(this.state)
   }
   getSnapshot = () => this.state
   subscribe = (listener: () => void) => {
@@ -138,31 +160,31 @@ export class MockEngine {
       this.listeners.delete(listener)
     }
   }
-  refresh = () => {
+  private updatedSnapshot() {
     const raw = this.storage?.getItem(STORAGE_KEY)
     if (raw && raw !== this.saved) {
-      const restored = readSnapshot(raw)
-      if (!restored) {
-        this.reset()
-        return
-      }
-      this.state = restored
-      this.saved = raw
-      this.listeners.forEach((fn) => fn())
+      return readSnapshot(raw) ?? seedState(this.clock())
     }
   }
+  purgeExpired(): number {
+    const restored = this.updatedSnapshot()
+    const next = restored ?? { ...this.state }
+    const removed = pruneExpired(next, this.clock())
+    if (removed || restored) this.persist(next)
+    return removed
+  }
+  refresh = () => { this.purgeExpired() }
   private persist(next: RuntimeState) {
     if (this.storage) {
       const raw = JSON.stringify(next)
-      this.storage.setItem(STORAGE_KEY, raw)
+      if (raw !== this.storage.getItem(STORAGE_KEY)) this.storage.setItem(STORAGE_KEY, raw)
       this.saved = raw
     }
     this.state = next
     this.listeners.forEach((fn) => fn())
   }
   private change<T>(fn: (state: RuntimeState) => T): T {
-    this.refresh()
-    const draft = structuredClone(this.state)
+    const draft = structuredClone(this.updatedSnapshot() ?? this.state)
     const result = fn(draft)
     this.persist(draft)
     return result
@@ -174,7 +196,11 @@ export class MockEngine {
     return preview(this.state, input)
   }
   publishEvent(input: PublishRequest) {
-    return this.change((s) => publish(s, input, this.clock()))
+    return this.change((s) => {
+      const now = this.clock()
+      pruneExpired(s, now)
+      return publish(s, input, now)
+    })
   }
   publishBatch(events: PublishRequest[]): BatchPublishResult {
     if (events.length > 100) throw new DomainError('BATCH_TOO_LARGE', '单次最多发布 100 条事件')
@@ -309,10 +335,14 @@ export class MockEngine {
       )
       const category = input.category.trim()
       if (!category) throw new DomainError('INVALID_CATEGORY', '请填写业务域')
-      const normalized = { ...input, category }
+      const days = input.retentionDays
+      if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 36500))
+        throw new DomainError('INVALID_RETENTION', '过期时间须为不小于 1 天的整数')
       const existing = s.definitions.find((row) => row.eventType === input.eventType)
+      const normalized = { ...input, category, retentionDays: days ?? existing?.retentionDays ?? 7 }
       if (existing) {
         Object.assign(existing, normalized)
+        pruneExpired(s, this.clock())
         return
       }
       const schema: Schema = { type: 'object', properties: {} }
@@ -333,6 +363,7 @@ export class MockEngine {
           },
         ],
       })
+      pruneExpired(s, this.clock())
     })
   }
   publishVersion(eventType: string, jsonSchema: Schema, samplePayload: JsonObject, changelog: string) {

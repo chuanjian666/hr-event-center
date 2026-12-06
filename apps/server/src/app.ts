@@ -11,6 +11,7 @@ import { runMigrations } from './db/migrate'
 import { id } from './core/id'
 import { failure } from './core/errors'
 import { startWorker } from './core/deliveryWorker'
+import { startRetentionCleaner } from './core/retentionWorker'
 import { ingestRoutes } from './routes/ingest'
 import { controlPlaneRoutes } from './routes/controlPlane'
 import { mcpRoute } from './mcp/server'
@@ -29,6 +30,8 @@ export async function buildApp(options: { config?: Config; pool?: pg.Pool; queue
     await runMigrations(pool)
     await boss.start()
     await startWorker(services)
+    const cleaner = startRetentionCleaner(services)
+    app.addHook('onClose', cleaner.stop)
     app.setErrorHandler((error, req, reply) => {
       const result = failure(error, req.id)
       if (result.status === 500) req.log.error({ requestId: req.id, name: (error as Error).name }, 'Request failed')
@@ -41,7 +44,7 @@ export async function buildApp(options: { config?: Config; pool?: pg.Pool; queue
     })
     ingestRoutes(app, services)
     mcpRoute(app, services)
-    app.register(async child => controlPlaneRoutes(child, services), { prefix: '/api/v1' })
+    app.register(async child => controlPlaneRoutes(child, services, cleaner.trigger), { prefix: '/api/v1' })
     const root = fileURLToPath(new URL('apps/web/dist/', repoRoot))
     const serve = config.SERVE_STATIC !== 'false' && existsSync(root + 'index.html')
     if (serve) await app.register(fastifyStatic, { root, wildcard: false })

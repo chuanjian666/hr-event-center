@@ -9,9 +9,9 @@ function mockClient(): ApiClient {
   window.addEventListener('storage', event => {
     if (event.key === STORAGE_KEY) engine.refresh()
   })
-  async function run<T>(action: () => T | Promise<T>): Promise<T> {
+  async function run<T>(action: () => T | Promise<T>, refreshBefore = true): Promise<T> {
     const execute = async () => {
-      engine.refresh()
+      if (refreshBefore) engine.refresh()
       return await action()
     }
     if (navigator.locks) return navigator.locks.request(STORAGE_KEY, execute)
@@ -25,7 +25,8 @@ function mockClient(): ApiClient {
     deleteSource: (code) => run(() => engine.deleteSource(code)),
     toggleSource: (code) => run(() => engine.toggleSource(code)),
     rotateKey: (code, kind) => run(() => engine.rotateKey(code, kind)),
-    saveDefinition: (input) => run(() => engine.saveDefinition(input)),
+    // Apply the new retention period before pruning historical instances.
+    saveDefinition: (input) => run(() => engine.saveDefinition(input), false),
     publishVersion: (...args) => run(() => engine.publishVersion(...args)),
     dryRun: (input) => run(() => engine.dryRun(input)),
     publishEvent: (input) => run(() => engine.publishEvent(input)),

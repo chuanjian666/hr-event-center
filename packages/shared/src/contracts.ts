@@ -17,7 +17,7 @@ import type {
 export type DefinitionInput = Pick<
   EventDefinition,
   'eventType' | 'name' | 'sourceCode' | 'category' | 'validationMode' | 'description'
->
+> & { retentionDays?: number }
 export type CredentialKind = 'source' | 'mcp' | 'signing'
 export type SubscriptionAction = 'approve' | 'reject' | 'pause' | 'resume'
 export interface ApiFailure {

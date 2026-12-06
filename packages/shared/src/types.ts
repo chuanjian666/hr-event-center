@@ -50,6 +50,7 @@ export interface EventDefinition {
   validationMode: ValidationMode
   maxHops: number
   dedupWindowSeconds: number
+  retentionDays: number
   status: 'ACTIVE' | 'DRAFT' | 'DEPRECATED'
 }
 export const scopes = ['catalog:read', 'event:publish'] as const

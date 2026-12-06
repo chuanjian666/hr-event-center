@@ -20,6 +20,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   HOST: z.string().default('127.0.0.1'),
   PORT: z.coerce.number().int().min(0).max(65535).default(3001),
+  RETENTION_CLEANUP_INTERVAL_MS: z.coerce.number().int().min(0).default(3600000),
   ADMIN_TOKEN: z.string().default(''),
   WEBHOOK_ALLOW_PRIVATE_URLS: z.enum(['true', 'false']).default('true'),
   SERVE_STATIC: z.enum(['true', 'false']).default('true'),

@@ -23,6 +23,7 @@ export function seedDefinition(
     sourceCode,
     maxHops: 5,
     dedupWindowSeconds: 86400,
+    retentionDays: 7,
     status: 'ACTIVE',
     validationMode: 'STRICT',
     activeSchemaVersion: 'v1',

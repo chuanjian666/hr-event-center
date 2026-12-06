@@ -3,8 +3,8 @@ import { activeVersion, sourcePlugins, type EventSource, type JsonObject, type P
 import { MockEngine, STORAGE_KEY } from '../../../../apps/web/src/api/mockEngine'
 import { eventTypes } from '../../../../apps/web/src/api/seedData'
 
-function setup() {
-  const now = Date.parse('2026-12-05T12:00:00+08:00')
+const fixedClock = () => Date.parse('2026-12-05T12:00:00+08:00')
+function setup(clock = fixedClock) {
   const contents = new Map<string, string>()
   const storage = {
     getItem: (key: string) => contents.get(key) ?? null,
@@ -12,7 +12,7 @@ function setup() {
       contents.set(key, value)
     },
   }
-  const engine = new MockEngine(storage, () => now)
+  const engine = new MockEngine(storage, clock)
   const state = engine.getSnapshot()
   const sample = (type: string) =>
     structuredClone(activeVersion(state.definitions.find((d) => d.eventType === type)!).samplePayload)
@@ -36,7 +36,7 @@ describe('persisted mock control plane', () => {
           'b2dzIjpbXX0='
       )
     )
-    const { sources, subscriptions, consumers, deliveries } = new MockEngine(storage).getSnapshot()
+    const { sources, subscriptions, consumers, deliveries } = new MockEngine(storage, fixedClock).getSnapshot()
     expect(STORAGE_KEY).toBe('hrmc.phase1.v10')
     expect(contents.has(STORAGE_KEY)).toBe(true)
     expect(deliveries.length).toBeGreaterThan(0)
@@ -87,7 +87,7 @@ describe('persisted mock control plane', () => {
     engine.saveConsumer({ ...saved(), consumerType: 'SERVICE' })
     expect(saved().mcpScopes).toEqual([])
     expect(saved().mcpKeyPrefix).toBeUndefined()
-    const restored = new MockEngine(storage).getSnapshot().consumers.find((c) => c.code === code)
+    const restored = new MockEngine(storage, fixedClock).getSnapshot().consumers.find((c) => c.code === code)
     expect(restored).toMatchObject({ consumerType: 'SERVICE', mcpScopes: [] })
     expect(restored).not.toHaveProperty('mcpKeyPrefix')
   })
@@ -129,7 +129,7 @@ describe('persisted mock control plane', () => {
     const care = engine.getSnapshot().deliveries.find((d) => d.eventId === child.eventId)!
     expect(care).toMatchObject({ consumerCode: 'agent-care', deliveryStatus: 'DELIVERED' })
     expect(care.deliveredPayloadSnapshot).toMatchObject({ traceid: root.traceId, parentid: root.eventId })
-    const restored = new MockEngine(storage)
+    const restored = new MockEngine(storage, fixedClock)
     expect(restored.getSnapshot().deliveries.find((d) => d.id === care.id)).toMatchObject({
       deliveryStatus: 'DELIVERED',
     })
@@ -176,7 +176,7 @@ describe('persisted mock control plane', () => {
       (d) => d.consumerCode === 'agent-aira' && d.eventId === all.eventId
     )
     expect(aira).toMatchObject({ deliveryStatus: 'DELIVERED' })
-    const restored = new MockEngine(storage)
+    const restored = new MockEngine(storage, fixedClock)
     expect(restored.getSnapshot()).toEqual(JSON.parse(storage.getItem(STORAGE_KEY)!))
     restored.reset()
     engine.refresh()
@@ -265,7 +265,7 @@ describe('persisted mock control plane', () => {
   it('keeps state atomic on storage failure and recovers a truncated snapshot', () => {
     const { storage, sample } = setup()
     storage.setItem(STORAGE_KEY, '{')
-    const engine = new MockEngine(storage)
+    const engine = new MockEngine(storage, fixedClock)
     const before = engine.getSnapshot()
     storage.setItem = () => {
       throw new Error('storage quota')
@@ -319,7 +319,7 @@ describe('persisted mock control plane', () => {
     }
     const key = engine.saveSource(input)
     expect(key).toMatch(/^hrmc_src_/)
-    const saved = new MockEngine(storage).getSnapshot().sources.find((s) => s.code === input.code)!
+    const saved = new MockEngine(storage, fixedClock).getSnapshot().sources.find((s) => s.code === input.code)!
     expect(saved.config).toStrictEqual({})
     expect(saved.apiKeyPrefix).toBe(key?.slice(0, 15))
     expect(engine.saveSource(saved)).toBeUndefined()
@@ -351,6 +351,7 @@ describe('persisted mock control plane', () => {
     })
     const created = engine.getSnapshot().definitions.find((d) => d.eventType === 'ec.performance.review.started')
     expect(created?.category).toBe('绩效考核')
+    expect(created?.retentionDays).toBe(7)
     expect(engine.callTool('agent-it', 'list_event_catalog', { category: '绩效考核' })).toHaveLength(1)
     expect(() =>
       engine.saveDefinition({
@@ -362,5 +363,73 @@ describe('persisted mock control plane', () => {
         description: '验证空白业务域被拒绝。',
       })
     ).toThrow(expect.objectContaining({ code: 'INVALID_CATEGORY' }))
+  })
+  it('backfills retention for v10 snapshots and enforces the bounds when saving definitions', () => {
+    const { engine, storage } = setup()
+    const state = engine.getSnapshot()
+    const definitions = state.definitions.map(({ retentionDays, ...old }) => old)
+    storage.setItem(STORAGE_KEY, JSON.stringify({ ...state, definitions }))
+    const restored = new MockEngine(storage, fixedClock)
+    expect(restored.getSnapshot().definitions).toEqual(state.definitions)
+    expect(restored.getSnapshot().instances).toEqual(state.instances)
+    const input = definitions[0]
+    const saved = () => restored.getSnapshot().definitions.find(d => d.eventType === input.eventType)!
+    restored.saveDefinition({ ...input, retentionDays: 30 })
+    restored.saveDefinition({ ...input, name: '新名称' })
+    expect(saved().retentionDays).toBe(30)
+    for (const retentionDays of [0, -2, 1.5, 36501])
+      expect(() => restored.saveDefinition({ ...input, retentionDays })).toThrow(expect.objectContaining({ code: 'INVALID_RETENTION' }))
+    expect(saved().retentionDays).toBe(30)
+  })
+  it('prunes deliveries and detaches newer children and replays using the latest retention period', () => {
+    const day = 86_400_000
+    let now = fixedClock()
+    const { engine, storage, sample } = setup(() => now)
+    const def = engine.getSnapshot().definitions.find(d => d.eventType === eventTypes.ec)!
+    const root = engine.publishEvent({ eventType: def.eventType, data: sample(def.eventType) })
+    now += 3 * day
+    expect(engine.purgeExpired()).toBe(0)
+    const child = engine.publishEvent({ eventType: eventTypes.followup, data: sample(eventTypes.followup), parentId: root.eventId })
+    const [replay] = engine.replay([root.eventId])
+    expect(engine.getTrace(child.eventId).instances.find(e => e.id === child.eventId)?.parentId).toBe(root.eventId)
+    expect(engine.getTrace(replay.eventId).instances[0].replayedFromEventId).toBe(root.eventId)
+    expect(engine.getTrace(root.eventId).deliveries.some(d => d.eventId === root.eventId && d.attempts.length)).toBe(true)
+
+    engine.saveDefinition({ ...def, retentionDays: 1 })
+    const { instances, deliveries } = engine.getSnapshot()
+    expect(instances.some(e => e.id === root.eventId)).toBe(false)
+    expect(deliveries.some(d => d.eventId === root.eventId)).toBe(false)
+    expect(instances.find(e => e.id === child.eventId)).toMatchObject({ parentId: undefined, traceId: root.traceId })
+    expect(instances.find(e => e.id === replay.eventId)).toMatchObject({ replayedFromEventId: undefined, isReplay: true })
+    expect(deliveries.find(d => d.eventId === child.eventId)?.deliveredPayloadSnapshot?.parentid).toBe(root.eventId)
+
+    now += day - 1
+    expect(engine.purgeExpired()).toBe(0)
+    now++
+    expect(engine.purgeExpired()).toBe(1)
+    expect(engine.getSnapshot().deliveries.some(d => d.eventId === replay.eventId)).toBe(false)
+    expect(engine.purgeExpired()).toBe(0)
+    now += 7 * day
+    expect(new MockEngine(storage, () => now).getSnapshot().instances).toEqual([])
+    engine.refresh()
+    expect(engine.getSnapshot().deliveries).toEqual([])
+  })
+  it('applies an extended retention period before pruning and expires events on publish and refresh', () => {
+    const day = 86_400_000
+    let now = fixedClock()
+    const { engine, sample } = setup(() => now)
+    const def = engine.getSnapshot().definitions.find(d => d.eventType === eventTypes.ec)!
+    const input = { eventType: def.eventType, data: sample(def.eventType) }
+    const first = engine.publishEvent(input)
+    now += 8 * day
+    engine.saveDefinition({ ...def, retentionDays: 9 })
+    expect(engine.getTrace(first.eventId).instances[0].id).toBe(first.eventId)
+    now += day
+    const second = engine.publishEvent(input)
+    expect(engine.getSnapshot().instances.map(e => e.id)).toEqual([second.eventId])
+    now += 9 * day
+    engine.refresh()
+    expect(engine.getSnapshot().instances).toEqual([])
+    expect(engine.getSnapshot().deliveries).toEqual([])
   })
 })

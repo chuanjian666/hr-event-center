@@ -3,7 +3,7 @@ import { Alert, Button, Collapse, Drawer, Empty, Modal, Select, Space, Tabs, Tim
 import type { TreeProps } from 'antd'
 import { BranchesOutlined, ClockCircleOutlined, HistoryOutlined, WarningOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
-import type { Delivery, EventInstance, RuntimeState, TraceResponse } from '@hrmc/shared'
+import { DomainError, type Delivery, type EventInstance, type RuntimeState, type Subscription, type TraceResponse } from '@hrmc/shared'
 import { apiClient, apiMode, useRuntime } from '../api/client'
 import { formatSubject, IdTag } from '../components/IdTag'
 import { JsonCodeBlock } from '../components/JsonCodeBlock'
@@ -64,7 +64,19 @@ function DeliverySummary({ deliveries, compact = false }: { deliveries: Delivery
   )
 }
 
-function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
+function ResponseBody({ body }: { body: string }) {
+  if (!body) return <span className="muted">无响应正文</span>
+  try {
+    const parsed: unknown = JSON.parse(body)
+    if (parsed !== null && typeof parsed === 'object')
+      return <JsonCodeBlock title="下游响应参数（JSON）" value={parsed} />
+  } catch {
+    // Plain text and incomplete JSON are displayed verbatim.
+  }
+  return <JsonCodeBlock title="下游响应内容" value={body} />
+}
+
+function DeliveryDetail({ delivery: d, subscription }: { delivery: Delivery; subscription?: Subscription }) {
   const act = useAction()
   return (
     <div className="delivery-detail">
@@ -74,20 +86,27 @@ function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
         </Button>
       )}
       {d.lastError && <Alert type="warning" message={d.lastError} />}
+      {d.deliveredPayloadSnapshot ? (
+        <JsonCodeBlock title="出站请求报文（CloudEvents）" value={d.deliveredPayloadSnapshot} />
+      ) : d.deliveryStatus === 'FILTERED_OUT' && (
+        <Alert
+          type="info"
+          message="过滤条件未命中，未触发出站投递。请对照上方入站事件参数核对。"
+          description={subscription?.filterExpr && <>当前过滤表达式：<code>{subscription.filterExpr}</code></>}
+        />
+      )}
       <h4>投递尝试历史</h4>
       {d.attempts.length ? (
         <Timeline
           items={d.attempts.map((a) => ({
-            color: a.httpStatus >= 400 ? 'red' : 'green',
+            color: a.httpStatus === 0 || a.httpStatus >= 400 ? 'red' : 'green',
             children: (
-              <div className="trace-line">
-                <strong>
-                  #{a.attemptNo} · HTTP {a.httpStatus}
-                </strong>
-                <span>{a.responseBody}</span>
-                <small className="muted">
-                  {a.latencyMs} ms · {timeText(a.attemptedAt)}
-                </small>
+              <div className="delivery-attempt">
+                <div className="trace-line">
+                  <strong>#{a.attemptNo} · {a.httpStatus === 0 ? '请求异常' : `HTTP ${a.httpStatus}`}</strong>
+                  <small className="muted">{a.latencyMs} ms · {timeText(a.attemptedAt)}</small>
+                </div>
+                <ResponseBody body={a.responseBody} />
               </div>
             ),
           }))}
@@ -98,20 +117,6 @@ function DeliveryDetail({ delivery: d }: { delivery: Delivery }) {
       <div className="delivery-ids">
         <IdTag label="投递单号" value={d.id} hint="本次面向该订阅的投递任务编号" />
       </div>
-      {d.deliveredPayloadSnapshot && (
-        <Collapse
-          ghost
-          size="small"
-          className="snapshot-collapse"
-          items={[
-            {
-              key: 'snapshot',
-              label: '查看实际出站报文快照（JSON）',
-              children: <JsonCodeBlock title="实际出站报文快照" value={d.deliveredPayloadSnapshot} />,
-            },
-          ]}
-        />
-      )}
     </div>
   )
 }
@@ -129,6 +134,8 @@ function TraceDetail({
 }) {
   const act = useAction()
   const definition = s.definitions.find((d) => d.eventType === event.eventType)
+  const retentionDays = definition?.retentionDays ?? 7
+  const expiresAt = new Date(Date.parse(event.receivedAt) + retentionDays * 86_400_000)
   const source = s.sources.find((src) => src.code === event.sourceCode)
   const chain = s.instances.filter((e) => e.traceId === event.traceId)
   const deliveries = s.deliveries.filter((d) => d.eventId === event.id)
@@ -201,6 +208,22 @@ function TraceDetail({
               <code>{event.eventType}</code>
             </dd>
           </div>
+          <div>
+            <dt>Schema 版本</dt>
+            <dd>{event.schemaVersion}</dd>
+          </div>
+          <div>
+            <dt>发生时间</dt>
+            <dd>{timeText(event.occurredAt)}</dd>
+          </div>
+          <div>
+            <dt>幂等键</dt>
+            <dd>{event.idempotencyKey ? <code>{event.idempotencyKey}</code> : '—'}</dd>
+          </div>
+          <div>
+            <dt>预计过期</dt>
+            <dd>{expiresAt.toLocaleString('zh-CN', { hour12: false })}（保留 {retentionDays} 天）</dd>
+          </div>
         </dl>
         <div className="trace-ids">
           <span>排障标识</span>
@@ -232,6 +255,8 @@ function TraceDetail({
           )}
         </div>
       </section>
+      <h3>入站事件参数</h3>
+      <JsonCodeBlock title="入站事件参数（data）" value={event.data} />
       <h3>
         <BranchesOutlined /> 多 Agent 因果链路 <small>{chain.length} 个节点</small>
       </h3>
@@ -265,7 +290,7 @@ function TraceDetail({
                 <StatusBadge value={d.deliveryStatus} />
               </div>
             ),
-            children: <DeliveryDetail delivery={d} />,
+            children: <DeliveryDetail delivery={d} subscription={s.subscriptions.find((sub) => sub.id === d.subscriptionId)} />,
           }))}
         />
       ) : (
@@ -289,7 +314,7 @@ export function TracePage() {
   const [source, setSource] = useState<string>()
   const failed = s.deliveries.filter((d) => ['DLQ', 'FAILED'].includes(d.deliveryStatus))
   const selectedId = params.get('event')
-  const [trace, setTrace] = useState<{ id: string; result: TraceResponse }>()
+  const [trace, setTrace] = useState<{ id: string; result?: TraceResponse }>()
   const [traceError, setTraceError] = useState('')
   useEffect(() => {
     let active = true
@@ -298,13 +323,15 @@ export function TracePage() {
       apiClient.getTrace(selectedId).then(result => {
         if (active) setTrace({ id: selectedId, result })
       }).catch(error => {
-        if (active) setTraceError(error instanceof Error ? error.message : '无法加载链路')
+        if (!active) return
+        if (error instanceof DomainError && error.code === 'NOT_FOUND') setTrace({ id: selectedId })
+        setTraceError(error instanceof Error ? error.message : '无法加载链路')
       })
     }
     return () => { active = false }
   }, [selectedId, s.deliveries])
   const detailState = trace && trace.id === selectedId
-    ? { ...s, instances: trace.result.instances, deliveries: trace.result.deliveries }
+    ? { ...s, instances: trace.result?.instances ?? [], deliveries: trace.result?.deliveries ?? [] }
     : s
   const event = detailState.instances.find(e => e.id === selectedId)
   const history = s.instances.filter((e) => e.eventType === eventType && !e.isReplay)

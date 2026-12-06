@@ -1,0 +1,44 @@
+# Set the production ENCRYPTION_KEY in .env before starting either configuration.
+# Existing database: docker compose up -d --build
+# Bundled PostgreSQL: DOCKER_DATABASE_URL=postgresql://hr_owner:hr_event_center_dev@postgres:5432/hr_event_center docker compose --profile db up -d --build
+services:
+  hr-event-center:
+    image: hr-event-center:local
+    container_name: hr-event-center
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3001"
+      SERVE_STATIC: "true"
+      DOCKER_REWRITE_LOCALHOST_DB: "${DOCKER_REWRITE_LOCALHOST_DB:-true}"
+      DOCKER_DATABASE_URL: "${DOCKER_DATABASE_URL:-}"
+    ports:
+      - "127.0.0.1:${PORT:-3001}:3001"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  postgres:
+    image: postgres:18.0
+    profiles: ["db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-hr_event_center}"
+      POSTGRES_USER: "${POSTGRES_USER:-hr_owner}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-hr_event_center_dev}"
+    volumes:
+      - hr_event_center_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  hr_event_center_pgdata:

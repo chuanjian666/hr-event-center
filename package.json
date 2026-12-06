@@ -17,7 +17,10 @@
     "dev:server": "npm run dev -w @hrmc/server",
     "dev:web": "npm run dev -w @hrmc/web",
     "db:migrate": "npm run db:migrate -w @hrmc/server",
-    "db:seed": "npm run db:seed -w @hrmc/server"
+    "db:seed": "npm run db:seed -w @hrmc/server",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f hr-event-center"
   },
   "devDependencies": {
     "typescript": "5.9.3",

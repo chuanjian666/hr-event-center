@@ -73,8 +73,8 @@ export function scenario(external: boolean) {
   const prefix = external ? 'ex-' : ''
   return {
     ecCode: prefix + ec.sourceCode,
-    rootType: external ? 'ex.onboarding.milestone.reminder' : ec.eventType,
-    followupType: external ? 'ex.probation.followup.created' : followup.eventType,
+    rootType: external ? 'demo.onboarding.milestone.reached' : ec.eventType,
+    followupType: external ? 'demo.probation.followup.created' : followup.eventType,
     aira: prefix + 'agent-aira', it: prefix + 'agent-it', care: prefix + 'agent-care', mentor: prefix + 'agent-mentor',
     ec, followup,
   }

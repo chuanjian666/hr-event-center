@@ -10,6 +10,10 @@ import {
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   activeVersion,
+  EVENT_TYPE_EXAMPLE,
+  EVENT_TYPE_HINT,
+  EVENT_TYPE_MAX_LENGTH,
+  EVENT_TYPE_PATTERN,
   type EventDefinition,
   type JsonObject,
   type Preview,
@@ -395,9 +399,14 @@ export function EventsPage() {
           <Form.Item
             label="事件类型"
             name="eventType"
-            rules={[...required, { pattern: /^[a-z][\w]*(\.[a-z][\w]*)+$/, message: '使用点分隔的小写事件类型' }]}
+            rules={editing === 'new' ? [
+              ...required,
+              { pattern: EVENT_TYPE_PATTERN, message: EVENT_TYPE_HINT },
+              { max: EVENT_TYPE_MAX_LENGTH, message: '事件类型最多 ' + EVENT_TYPE_MAX_LENGTH + ' 个字符' },
+            ] : undefined}
+            extra={editing === 'new' ? EVENT_TYPE_HINT : undefined}
           >
-            <Input disabled={editing !== 'new'} />
+            <Input disabled={editing !== 'new'} placeholder={'如 ' + EVENT_TYPE_EXAMPLE} />
           </Form.Item>
           <Form.Item label="中文名称" name="name" rules={required}>
             <Input />

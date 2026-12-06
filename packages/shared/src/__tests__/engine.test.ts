@@ -1,16 +1,37 @@
 import { describe, expect, it } from 'vitest'
 import {
+  assertValidEventType,
   compileSchema,
   DomainError,
+  EVENT_TYPE_HINT,
   evaluateFilter,
   guardLineage,
   inferSchemaFromJson,
+  isValidEventType,
   sinkPlugins,
   validatePayload,
   type EventInstance,
   type InferSchemaOptions,
   type Schema,
 } from '../index'
+
+describe('event naming', () => {
+  const atLimit = 'hr.' + 'a'.repeat(117) + '.created'
+  it.each(['hr.employee.created', 'hr.onboarding.milestone.reached', 'hr.probation_v2.followup_1.created', atLimit])(
+    'accepts %s unchanged', (value) => {
+      expect(isValidEventType(value)).toBe(true)
+      expect(assertValidEventType(value)).toBe(value)
+    }
+  )
+  it.each([
+    'hr.created', 'a.b.c.d.e', 'hr.Onboarding.milestone.reached', 'hr.onBoarding.milestone.reached',
+    'hr.on-boarding.milestone.reached', 'hr.1st.milestone.reached', ' hr.employee.created',
+    'hr.employee.created ', 'hr..employee.created', atLimit + 'a',
+  ])('rejects %s', (value) => {
+    expect(isValidEventType(value)).toBe(false)
+    expect(() => assertValidEventType(value)).toThrow(expect.objectContaining({ code: 'INVALID_EVENT_TYPE', message: EVENT_TYPE_HINT }))
+  })
+})
 
 const schema: Schema = {
   type: 'object',
@@ -277,7 +298,7 @@ describe('subscription sink registry', () => {
 describe('causal guard', () => {
   const root = {
     id: 'root',
-    eventType: 'ec.reminder',
+    eventType: 'hr.onboarding.milestone.reached',
     sourceCode: 'ec',
     traceId: 'chain',
     hopCount: 0,
@@ -285,18 +306,18 @@ describe('causal guard', () => {
   const child = {
     ...root,
     id: 'child',
-    eventType: 'aira.risk',
+    eventType: 'hr.probation.risk.detected',
     sourceCode: 'aira',
     parentId: 'root',
     hopCount: 1,
   }
-  const next = { eventType: 'care.done', sourceCode: 'care', parentId: 'child', maxHops: 2 }
+  const next = { eventType: 'hr.care.followup.completed', sourceCode: 'care', parentId: 'child', maxHops: 2 }
   it('inherits traceId and increments hop count', () =>
     expect(guardLineage([root, child], next, () => 'new')).toEqual({ traceId: 'chain', hopCount: 2 }))
   it('rejects overflow, repeated ancestor, unknown parent and mismatched traceId', () => {
     for (const [change, code] of [
       [{ maxHops: 1 }, 'LOOP_DETECTED'],
-      [{ eventType: 'ec.reminder', sourceCode: 'ec' }, 'LOOP_DETECTED'],
+      [{ eventType: 'hr.onboarding.milestone.reached', sourceCode: 'ec' }, 'LOOP_DETECTED'],
       [{ parentId: 'absent' }, 'PARENT_NOT_FOUND'],
       [{ traceId: 'other' }, 'INVALID_LINEAGE'],
     ] as const) {

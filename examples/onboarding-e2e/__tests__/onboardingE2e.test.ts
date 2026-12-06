@@ -13,7 +13,7 @@ import type { Receipt } from '../shared/types'
 import { parseCloudEvent, verifySignature } from '../shared/webhook'
 
 const envelope = { specversion: '1.0' as const, id: 'root', traceid: 'trace1', source: 'ec-core',
-  type: 'ec.onboarding.milestone.reminder', hopcount: 0, data: firstDayBatch() }
+  type: 'hr.onboarding.milestone.reached', hopcount: 0, data: firstDayBatch() }
 const raw = JSON.stringify(envelope, null, 2)
 const now = 1_800_000_000
 const secret = 'example-test-signing-secret'
@@ -51,7 +51,7 @@ describe('Aira', () => {
   })
   it('returns before connecting and exposes a later MCP error to the orchestrator', async () => {
     const connect = vi.spyOn(Client.prototype, 'connect').mockRejectedValue(new Error('MCP offline'))
-    const agent = createAiraAgent('http://127.0.0.1', 'test-key', 'aira.probation.followup.created')
+    const agent = createAiraAgent('http://127.0.0.1', 'test-key', 'hr.probation.followup.created')
     try {
       agent.receive(envelope)
       expect(connect).not.toHaveBeenCalled()

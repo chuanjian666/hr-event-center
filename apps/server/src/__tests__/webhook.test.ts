@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { deliverWebhook } from '../plugins/sinks/webhook'
 import { mask, readConfig, updateConfig } from '../core/secretConfig'
 
-const job = { id: 'dlv_1', snapshot: { id: 'evt_1', type: 'hr.test' }, attempt: 1, signingSecret: 'fixture', timeoutMs: 100, allowPrivate: true }
+const job = { id: 'dlv_1', snapshot: { id: 'evt_1', type: 'hr.webhook.delivery.tested' }, attempt: 1, signingSecret: 'fixture', timeoutMs: 100, allowPrivate: true }
 const config = { url: 'http://receiver.example/events' }
 afterEach(() => vi.unstubAllGlobals())
 

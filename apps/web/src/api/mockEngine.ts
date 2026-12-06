@@ -1,5 +1,6 @@
 import {
   activeVersion,
+  assertValidEventType,
   compileSchema,
   configDefaults,
   DomainError,
@@ -24,7 +25,7 @@ import { eventTypes, seedConfiguration } from './seedData'
 import { attempt, definitionOf, id, preview, publish, requireItem } from './routing'
 import { invokeTool } from './mcp'
 
-export const STORAGE_KEY = 'hrmc.phase1.v10'
+export const STORAGE_KEY = 'hrmc.phase1.v11'
 export type StoragePort = Pick<Storage, 'getItem' | 'setItem'>
 export function seedState(now: number): RuntimeState {
   const state = seedConfiguration(now)
@@ -345,6 +346,7 @@ export class MockEngine {
         pruneExpired(s, this.clock())
         return
       }
+      assertValidEventType(input.eventType)
       const schema: Schema = { type: 'object', properties: {} }
       s.definitions.push({
         ...normalized,

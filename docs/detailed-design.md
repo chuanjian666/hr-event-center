@@ -62,7 +62,7 @@ CREATE TRIGGER trg_event_sources_updated_at BEFORE UPDATE ON event_sources
 -- ============================================================================
 CREATE TABLE event_definitions (
   id                            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  event_type                    VARCHAR(128) NOT NULL UNIQUE,         -- 规范：<域>.<模块>.<动作>，如 ec.onboarding.milestone.reminder
+  event_type                    VARCHAR(128) NOT NULL UNIQUE,         -- 领域驱动命名 <域>.[<子域>.]<实体>.<过去分词>，如 hr.onboarding.milestone.reached
   name                          VARCHAR(128) NOT NULL,                -- 中文名：员工入职周期提醒
   description                   TEXT NOT NULL DEFAULT '',             -- 详细业务语义（供管理台与 LLM/Agent 理解）
   category                      VARCHAR(64) NOT NULL,                 -- 自由业务域标签（支持中文），如 入职管理 / 审批流程 / 组织人事 / Agent 派生
@@ -268,6 +268,27 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 }
 ```
 
+#### 事件命名规范（方案 A · 领域驱动）
+
+事件定义的 `eventType` 对应 CloudEvents 的 `type`。从业务事实出发，按下表确定名称。
+
+| 适用场景 | 结构 | 示例 |
+| --- | --- | --- |
+| 实体直接归属业务域 | `<domain>.<entity>.<action>` | `hr.employee.created` |
+| 需要子域区分业务上下文 | `<domain>.<subdomain>.<entity>.<action>` | `hr.onboarding.milestone.reached` |
+
+首段表示业务域，HR 业务使用 `hr`，外部隔离演练使用 `demo`。生产者身份由 CloudEvents `source` 承载。例如，`ec-core` 发布 `hr.onboarding.milestone.reached`，表示员工已到达入职里程碑。
+
+末段使用英文过去分词，描述发布时已经发生的事实。里程碑用 `reached`，记录创建或变更用 `created`、`changed`，流程开始或完成用 `started`、`completed`，检测到风险用 `detected`。
+
+新建时按 `@hrmc/shared` 导出的规则校验。总长度最多 128 个字符，段数为 3 或 4，每段以 ASCII 小写字母开头，后续可使用小写字母、数字和下划线。对应的词法正则为：
+
+```regex
+^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,3}$
+```
+
+事件类型在注册后保持稳定。同一业务事实的载荷演进通过 `schemaVersion`（如 `v1`、`v2`）区分，版本号独立于事件名。业务含义改变时注册新类型，迁移生产者与订阅后，可将旧定义标记为 `DEPRECATED`。历史定义仍可更新说明和状态。
+
 ---
 
 ### 2.2 数据面 API（事件发布与外部 Webhook 接入）
@@ -276,13 +297,13 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 - **适用方**：EC 员工中心、其他内部业务系统、上游 Agent（HTTP 模式）。
 - **请求头**：
   - `Authorization: Bearer hrmc_src_xxx`
-  - `Idempotency-Key: ec:onboarding:reminder:2026-12-05:DAY_90`（推荐，防重复发布）
+  - `Idempotency-Key: hr:onboarding:milestone:2026-12-05:DAY_90`（推荐，防重复发布）
   - `X-Trace-Id: trace_xxx`（可选，Agent 派生事件时传递）
   - `X-Parent-Id: evt_xxx`（可选，记录父事件 ID，中心自动校验防死循环）
 - **请求体**：
 ```json
 {
-  "eventType": "ec.onboarding.milestone.reminder",
+  "eventType": "hr.onboarding.milestone.reached",
   "schemaVersion": "v1",
   "subject": "onboarding-180d-20261205",
   "occurredAt": "2026-12-05T09:00:00+08:00",
@@ -335,7 +356,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
 | `Content-Type` | 统一 JSON 编码 | `application/cloudevents+json` |
 | `X-HRMC-Delivery-Id` | 本次投递单 ID（下游幂等推荐） | `dlv_01JFQ8Y1...` |
 | `X-HRMC-Event-Id` | 事件唯一 ID | `evt_01JFQ8X9...` |
-| `X-HRMC-Event-Type` | 事件类型 | `ec.onboarding.milestone.reminder` |
+| `X-HRMC-Event-Type` | 事件类型 | `hr.onboarding.milestone.reached` |
 | `X-HRMC-Timestamp` | Unix 秒级时间戳（防重放，建议校验 5 分钟内） | `1796432400` |
 | `X-HRMC-Signature` | 签名：`v1=<hex(HMAC-SHA256(secret, timestamp + "." + rawBody))>` | `v1=9f8e7d...` |
 | `X-HRMC-Attempt` | 当前第几次尝试 | `1` |
@@ -434,7 +455,7 @@ CREATE INDEX idx_audit_logs_resource ON audit_logs (resource_type, resource_id, 
   "type": "object",
   "required": ["eventType", "data"],
   "properties": {
-    "eventType": { "type": "string", "description": "已注册的事件类型，如 aira.probation.followup.created" },
+    "eventType": { "type": "string", "description": "已注册的事件类型，如 hr.probation.followup.created" },
     "subject": { "type": "string", "description": "业务主体标识，如 emp:E100234" },
     "data": { "type": "object", "description": "必须符合该事件的 JSON Schema" },
     "idempotencyKey": { "type": "string", "description": "幂等键，防止 Agent 重试导致重复发事件" },

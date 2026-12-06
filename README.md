@@ -102,7 +102,7 @@ npm run db:migrate
 npm run db:seed
 ```
 
-首次执行 `db:seed` 会预置 `ec-core`、`agent-aira`、`ec.onboarding.milestone.reminder`、`aira.probation.followup.created` 及示例订阅，并在终端一次性打印生成的本地测试密钥（后续也可在管理台随时轮换）。
+首次执行 `db:seed` 会预置 `ec-core`、`agent-aira`、`hr.onboarding.milestone.reached`、`hr.probation.followup.created` 及示例订阅，并在终端一次性打印生成的本地测试密钥（后续也可在管理台随时轮换）。
 
 ### 3. 启动运行
 
@@ -137,10 +137,10 @@ VITE_API_MODE=mock npm run dev:web
 ```bash
 curl -X POST http://127.0.0.1:3001/api/v1/events/publish \
   -H "Authorization: Bearer <SOURCE_API_KEY>" \
-  -H "Idempotency-Key: ec:onboarding:2026-12-05:DAY_90" \
+  -H "Idempotency-Key: hr:onboarding:milestone:2026-12-05:DAY_90" \
   -H "Content-Type: application/json" \
   -d '{
-    "eventType": "ec.onboarding.milestone.reminder",
+    "eventType": "hr.onboarding.milestone.reached",
     "subject": "onboarding-180d-20261205",
     "data": {
       "milestone": "DAY_90",

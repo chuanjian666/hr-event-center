@@ -55,7 +55,7 @@ npm run example:onboarding -- --server-url http://127.0.0.1:3001
 
 也可以设置 `EVENT_CENTER_URL`。控制面开启鉴权时设置 `ADMIN_TOKEN` 或传入 `--admin-token`，命令行值优先。示例先访问 `/health`。Event Center 需要能访问运行示例的 `127.0.0.1`，并开启 `WEBHOOK_ALLOW_PRIVATE_URLS=true`。
 
-此模式创建或复用 `ex-ec-core`、四个 `ex-agent-*` 消费者、`ex-agent-aira` 事件源，以及 `ex.onboarding.milestone.reminder` 和 `ex.probation.followup.created` 两个事件定义。订阅绑定在这些资源之间。重复运行会轮换示例凭证、更新订阅回调地址，并用新的入职批次生成一条独立链路。请在同一外部服务上串行运行，以免两个进程同时更新同一订阅。示例退出后，本地回调端口关闭，外部服务保留事件、回执状态及审计。
+此模式创建或复用 `ex-ec-core`、四个 `ex-agent-*` 消费者、`ex-agent-aira` 事件源，以及 `demo.onboarding.milestone.reached` 和 `demo.probation.followup.created` 两个事件定义。订阅绑定在这些资源之间。重复运行会轮换示例凭证、更新订阅回调地址，并用新的入职批次生成一条独立链路。请在同一外部服务上串行运行，以免两个进程同时更新同一订阅。示例退出后，本地回调端口关闭，外部服务保留事件、回执状态及审计。
 
 ## 终端输出节选
 
@@ -63,13 +63,13 @@ npm run example:onboarding -- --server-url http://127.0.0.1:3001
 
 ```text
 traceId trace_…
-`-- ec.onboarding.milestone.reminder · evt_root · hopCount 0
+`-- hr.onboarding.milestone.reached · evt_root · hopCount 0
     +-- agent-aira · DELIVERED · HTTP 202 · 3 ms · HMAC ✓ · 接收入职名单，按部门为 2 名员工创建跟进待办
     +-- agent-it · DELIVERED · HTTP 202 · 2 ms · HMAC ✓ · 林悦（E200101）分配电脑、工牌和 VPN 账号；陈舟（E200102）分配电脑、工牌和 VPN 账号
-    +-- aira.probation.followup.created · E200101 HIGH · evt_high · hopCount 1
+    +-- hr.probation.followup.created · E200101 HIGH · evt_high · hopCount 1
     |   +-- agent-care · DELIVERED · HTTP 202 · 2 ms · HMAC ✓ · 为 HRBP BP021 安排 E200101 的入职关怀面谈
     |   `-- agent-mentor · DELIVERED · HTTP 202 · 3 ms · HMAC ✓ · 为 E200101 分配技术导师并安排首次结对
-    `-- aira.probation.followup.created · E200102 MEDIUM · evt_medium · hopCount 1
+    `-- hr.probation.followup.created · E200102 MEDIUM · evt_medium · hopCount 1
         +-- agent-care · DELIVERED · HTTP 202 · 2 ms · HMAC ✓ · 为 HRBP BP048 安排 E200102 的入职关怀面谈
         `-- agent-mentor · FILTERED_OUT · 无 HTTP 调用 · CEL 返回 false · data.riskLevel == 'HIGH'
 

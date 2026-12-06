@@ -68,7 +68,7 @@ export function onboardingCatalog(time: string) {
   ]
   const ec = seedDefinition(
     time,
-    'ec.onboarding.milestone.reminder',
+    'hr.onboarding.milestone.reached',
     '员工入职周期提醒',
     '入职管理',
     'EC 在入职 180 天管理周期内，按里程碑汇总员工名单，通知 HRBP 和协作 Agent。',
@@ -103,7 +103,7 @@ export function onboardingCatalog(time: string) {
   ec.activeSchemaVersion = 'v2'
   const followup = seedDefinition(
     time,
-    'aira.probation.followup.created',
+    'hr.probation.followup.created',
     '试用期跟进待办',
     'Agent 派生',
     'Aira 根据入职里程碑创建试用期跟进待办，由关怀督办 Agent 提醒负责人安排面谈。',

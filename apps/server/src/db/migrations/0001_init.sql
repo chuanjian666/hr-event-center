@@ -44,7 +44,7 @@ CREATE OR REPLACE TRIGGER trg_event_sources_updated_at BEFORE UPDATE ON event_so
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS event_definitions (
   id                            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  event_type                    VARCHAR(128) NOT NULL UNIQUE,         -- 规范：<域>.<模块>.<动作>，如 ec.onboarding.milestone.reminder
+  event_type                    VARCHAR(128) NOT NULL UNIQUE,         -- 领域驱动命名 <域>.[<子域>.]<实体>.<过去分词>，如 hr.onboarding.milestone.reached
   name                          VARCHAR(128) NOT NULL,                -- 中文名：员工入职周期提醒
   description                   TEXT NOT NULL DEFAULT '',             -- 详细业务语义（供管理台与 LLM/Agent 理解）
   category                      VARCHAR(64) NOT NULL,                 -- 自由业务域标签（支持中文），如 入职管理 / 审批流程 / 组织人事 / Agent 派生

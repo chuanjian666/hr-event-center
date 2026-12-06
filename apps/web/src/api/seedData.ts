@@ -13,10 +13,10 @@ import {
 } from '@hrmc/shared'
 
 export const eventTypes = {
-  ec: 'ec.onboarding.milestone.reminder',
-  approval: 'feishu.approval.instance.changed',
-  org: 'feishu.hr.employee.changed',
-  followup: 'aira.probation.followup.created',
+  ec: 'hr.onboarding.milestone.reached',
+  approval: 'hr.approval.instance.changed',
+  org: 'hr.org.employee.changed',
+  followup: 'hr.probation.followup.created',
 }
 const str = (description: string): Schema => ({
   type: 'string',

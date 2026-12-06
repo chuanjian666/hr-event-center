@@ -15,8 +15,8 @@ import { hashKey } from '../core/crypto'
 import { purgeExpiredEvents } from '../core/retentionWorker'
 import { transaction } from '../db/client'
 
-const ec = 'ec.onboarding.milestone.reminder'
-const followup = 'aira.probation.followup.created'
+const ec = 'hr.onboarding.milestone.reached'
+const followup = 'hr.probation.followup.created'
 const admin = 'integration-admin'
 const bearer = (key: string) => ({ authorization: 'Bearer ' + key })
 type Receipt = { headers: IncomingHttpHeaders; body: string; path: string }
@@ -127,7 +127,7 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
     ])
     expect((await pool.query('SELECT tablename FROM pg_tables WHERE schemaname = $1', [schema])).rows).toHaveLength(10)
     expect(state.sources.map(s => s.code).sort()).toEqual(['agent-aira', 'ec-core'])
-    expect(state.definitions.map(d => [d.eventType, d.activeSchemaVersion]).sort()).toEqual([[followup, 'v1'], [ec, 'v2']])
+    expect(state.definitions.map(d => [d.eventType, d.activeSchemaVersion]).sort()).toEqual([[ec, 'v2'], [followup, 'v1']])
     expect(state.consumers).toHaveLength(4)
     expect(state.subscriptions).toHaveLength(3)
     expect((await ok('GET', '/bootstrap')).meta).toEqual({ mode: 'http', supportedSourcePlugins: ['http_push', 'mcp'], adminAuthRequired: true })
@@ -201,8 +201,27 @@ describe('PostgreSQL, pg-boss, Webhook and MCP', () => {
     for (const secret of [source.apiKey, consumer.signingSecret, 'Bearer receiver', 'Bearer first']) expect(snapshot).not.toContain(secret)
   })
 
+  it('validates new event names and preserves immutable names on updates, including legacy definitions', async () => {
+    const fields = { sourceCode: 'ec-core', name: '测试', category: 'HR' }
+    const legacy = 'hr.created'
+    for (const eventType of [legacy, 'a.b.c.d.e', 'hr.payRoll.created', 'hr.pay-roll.created', 'hr.' + 'a'.repeat(118) + '.created']) {
+      await error('POST', '/events', { ...fields, eventType }, 400, 'INVALID_ARGUMENT')
+    }
+    const eventType = 'hr.payroll.batch.created'
+    const def = await ok('POST', '/events', { ...fields, eventType })
+    expect(def.eventType).toBe(eventType)
+    const path = '/events/' + def.id
+    await error('PATCH', path, { eventType: 'hr.employee.created' }, 409, 'INVALID_CODE')
+    await error('PATCH', path, { eventType: legacy }, 409, 'INVALID_CODE')
+
+    await pool.query('UPDATE event_definitions SET event_type = $1 WHERE id = $2', [legacy, def.id])
+    expect(await ok('PATCH', path, { description: '历史定义' })).toMatchObject({ eventType: legacy, description: '历史定义' })
+    expect(await ok('PATCH', path, { eventType: legacy, status: 'DEPRECATED' })).toMatchObject({ eventType: legacy, status: 'DEPRECATED' })
+    await error('PATCH', path, { eventType }, 409, 'INVALID_CODE')
+  })
+
   it('validates retention on create and update and preserves it on unrelated edits', async () => {
-    const input = { eventType: 'hr.retention.test', sourceCode: 'ec-core', name: '测试', category: 'HR' }
+    const input = { eventType: 'hr.retention.tested', sourceCode: 'ec-core', name: '测试', category: 'HR' }
     for (const retentionDays of [0, -1, 1.5, 36501])
       await error('POST', '/events', { ...input, retentionDays }, 400, 'VALIDATION_ERROR')
     const def = await ok('POST', '/events', { ...input, retentionDays: 30 })

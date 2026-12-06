@@ -114,7 +114,7 @@ erDiagram
 
     EVENT_DEFINITION {
         string id PK
-        string event_type UK "如 ec.onboarding.milestone.reminder"
+        string event_type UK "如 hr.onboarding.milestone.reached"
         string name "员工入职 180 天周期提醒"
         text description "详细语义描述（面向业务与 LLM/Agent）"
         string source_id FK
@@ -185,7 +185,7 @@ erDiagram
   "specversion": "1.0",
   "id": "evt_01JFQ8X9K2M3N4P5Q6R7S8T9",
   "source": "ec-core",
-  "type": "ec.onboarding.milestone.reminder",
+  "type": "hr.onboarding.milestone.reached",
   "subject": "onboarding-180d-20261205",
   "time": "2026-12-05T09:00:00+08:00",
   "datacontenttype": "application/json",
@@ -193,7 +193,7 @@ erDiagram
   "traceid": "trace_20261205_001",
   "parentid": null,
   "hopcount": 0,
-  "idempotencykey": "ec:onboarding:reminder:2026-12-05:DAY_90",
+  "idempotencykey": "hr:onboarding:milestone:2026-12-05:DAY_90",
   "data": {
     "milestone": "DAY_90",
     "triggerDate": "2026-12-05",
@@ -225,7 +225,7 @@ sequenceDiagram
     participant Aira as Aira (HR Agent)
     participant Care as 关怀/督办 Agent
 
-    EC->>MC: 1. 发布事件 ec.onboarding.milestone.reminder (hop=0)
+    EC->>MC: 1. 发布事件 hr.onboarding.milestone.reached (hop=0)
     MC->>MC: 2. 幂等校验 + JSON Schema 校验 + 落库入队
     MC-->>EC: 3. 返回 202 Accepted (eventId)
 
@@ -234,7 +234,7 @@ sequenceDiagram
 
     Note over Aira: Aira 按 HRBP 维度聚合人员列表<br/>推送飞书卡片，并为待面谈员工创建跟进待办
 
-    Aira->>MC: 6. 通过 MCP Tool 发布派生事件 aira.probation.followup.created<br/>(携带同一 traceId, parentId=evt_1, hop=1)
+    Aira->>MC: 6. 通过 MCP Tool 发布派生事件 hr.probation.followup.created<br/>(携带同一 traceId, parentId=evt_1, hop=1)
 
     MC->>Care: 7. 匹配订阅条件并推送给下游关怀 Agent
     Care-->>MC: 8. 返回 202 Accepted（事件中心标记 DELIVERED）
@@ -242,7 +242,7 @@ sequenceDiagram
 
 ### 场景 2：飞书审批/人事变动事件 → 业务系统与 Agent 实时接收事件
 1. 管理台配置一个 `feishu_ws` 事件源（填写飞书 AppID/AppSecret 与订阅事件码），后台自动通过飞书官方长连接建立订阅，**无需暴露公网回调域名**。
-2. 飞书推送 `approval_instance` 或 `contact.user.updated_v3` 后，插件自动归一化为标准事件（如 `feishu.hr.employee.changed`）。
+2. 飞书推送 `approval_instance` 或 `contact.user.updated_v3` 后，插件自动归一化为标准事件（如 `hr.org.employee.changed`）。
 3. 事件中心按订阅的 CEL 条件匹配每条事件，立即通过 HTTP Webhook 向命中的业务系统（如 EC、权限系统）和 Agent 分别投递一条 CloudEvents 1.0 报文。
 
 ---

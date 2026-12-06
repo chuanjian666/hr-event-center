@@ -19,11 +19,12 @@ function setup(clock = fixedClock) {
   return { engine, storage, contents, sample }
 }
 describe('persisted mock control plane', () => {
-  it('seeds the three supported sources and trimmed MCP scopes over v5, v6 and v7 snapshots', () => {
+  it('seeds the three supported sources and trimmed MCP scopes over older snapshots', () => {
     const { engine, storage, contents } = setup()
     contents.clear()
     storage.setItem('hrmc.phase1.v5', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
     storage.setItem('hrmc.phase1.v6', JSON.stringify({ ...engine.getSnapshot(), sources: [], subscriptions: [] }))
+    storage.setItem('hrmc.phase1.v10', JSON.stringify({ ...engine.getSnapshot(), definitions: [] }))
     // Frozen v7 storage fixture with an open payroll group and a delivery linked to two events.
     storage.setItem(
       'hrmc.phase1.v7',
@@ -37,7 +38,7 @@ describe('persisted mock control plane', () => {
       )
     )
     const { sources, subscriptions, consumers, deliveries } = new MockEngine(storage, fixedClock).getSnapshot()
-    expect(STORAGE_KEY).toBe('hrmc.phase1.v10')
+    expect(STORAGE_KEY).toBe('hrmc.phase1.v11')
     expect(contents.has(STORAGE_KEY)).toBe(true)
     expect(deliveries.length).toBeGreaterThan(0)
     expect(deliveries.every((d) => typeof d.eventId === 'string')).toBe(true)
@@ -342,20 +343,20 @@ describe('persisted mock control plane', () => {
   it('supports custom Chinese business-domain tags on event definitions and MCP catalog filtering', () => {
     const { engine } = setup()
     engine.saveDefinition({
-      eventType: 'ec.performance.review.started',
+      eventType: 'hr.performance.review.started',
       name: '绩效考核启动',
       sourceCode: 'ec-core',
       category: '  绩效考核  ',
       validationMode: 'STRICT',
       description: '季度绩效考核周期开始时触发。',
     })
-    const created = engine.getSnapshot().definitions.find((d) => d.eventType === 'ec.performance.review.started')
+    const created = engine.getSnapshot().definitions.find((d) => d.eventType === 'hr.performance.review.started')
     expect(created?.category).toBe('绩效考核')
     expect(created?.retentionDays).toBe(7)
     expect(engine.callTool('agent-it', 'list_event_catalog', { category: '绩效考核' })).toHaveLength(1)
     expect(() =>
       engine.saveDefinition({
-        eventType: 'ec.performance.review.empty',
+        eventType: 'hr.performance.review.created',
         name: '空业务域测试',
         sourceCode: 'ec-core',
         category: '   ',
@@ -364,7 +365,16 @@ describe('persisted mock control plane', () => {
       })
     ).toThrow(expect.objectContaining({ code: 'INVALID_CATEGORY' }))
   })
-  it('backfills retention for v10 snapshots and enforces the bounds when saving definitions', () => {
+  it('rejects invalid names when creating event definitions', () => {
+    const { engine } = setup()
+    const { definitions } = engine.getSnapshot()
+    for (const eventType of ['hr.created', 'a.b.c.d.e', 'hr.payRoll.created', 'hr.pay-roll.created']) {
+      expect(() => engine.saveDefinition({ ...definitions[0], eventType }))
+        .toThrow(expect.objectContaining({ code: 'INVALID_EVENT_TYPE' }))
+    }
+    expect(engine.getSnapshot().definitions).toEqual(definitions)
+  })
+  it('backfills missing retention in stored definitions and enforces the bounds when saving definitions', () => {
     const { engine, storage } = setup()
     const state = engine.getSnapshot()
     const definitions = state.definitions.map(({ retentionDays, ...old }) => old)

@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm'
-import { parseFilter, scopes, validatePayload } from '@hrmc/shared'
+import { EVENT_TYPE_HINT, EVENT_TYPE_MAX_LENGTH, EVENT_TYPE_PATTERN, parseFilter, scopes, validatePayload } from '@hrmc/shared'
 import { z } from 'zod'
 import type { FastifyInstance } from 'fastify'
 import { database, transaction, type Db, type Services } from '../db/client'
@@ -26,12 +26,15 @@ const consumerInput = z.object({
   mcpScopes: z.array(z.enum(scopes)).default([]),
 })
 const defInput = z.object({
-  eventType: z.string().regex(/^[a-z]\w*(\.[a-z]\w*)+$/).max(128), name, description: z.string().default(''),
+  eventType: z.string().max(EVENT_TYPE_MAX_LENGTH).regex(EVENT_TYPE_PATTERN, EVENT_TYPE_HINT),
+  name, description: z.string().default(''),
   category: z.string().trim().max(64), validationMode: z.enum(['STRICT', 'WARN', 'NONE']).default('STRICT'),
   sourceCode: code.nullish(), sourceId: z.string().uuid().nullish(), maxHops: z.number().int().min(1).max(20).default(5),
   dedupWindowSeconds: z.number().int().nonnegative().default(86400), status: z.enum(['DRAFT', 'ACTIVE', 'DEPRECATED']).default('ACTIVE'),
   retentionDays: z.number().int().min(1).max(36500).default(7),
 })
+// Existing definitions keep their immutable event type, including legacy names.
+const defUpdateInput = defInput.extend({ eventType: z.string() })
 const versionInput = z.object({ jsonSchema: schemaObject, samplePayload: jsonObject.default({}), changelog: z.string().default(''),
   version: z.string().regex(/^v[1-9]\d*$/).max(32).optional() })
 const retryPolicy = z.object({ maxAttempts: z.number().int().positive().default(5), initialDelaySec: z.number().nonnegative().default(10),
@@ -136,7 +139,7 @@ export function configurationRoutes(app: FastifyInstance, services: Services, tr
     const saved = await write(services, id ? 'UPDATE_EVENT' : 'CREATE_EVENT', 'event', async db => {
       const old = id ? required((await db.select().from(defs).where(eq(defs.id, id)).for('update'))[0]) : undefined
       const fields = jsonObject.parse(body)
-      const parsed = defInput.safeParse({ ...old, ...fields })
+      const parsed = (old ? defUpdateInput : defInput).safeParse({ ...old, ...fields })
       if (!parsed.success) {
         if (parsed.error.issues.some(issue => issue.path[0] === 'retentionDays'))
           fail('VALIDATION_ERROR', '过期时间须为 1 至 36500 天的整数', parsed.error.issues)
